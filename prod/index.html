@@ -273,7 +273,7 @@
     <button class="pack-tag-btn" onclick="openPackListNormal()">
       <div class="pack-tag">
         <div class="label">Пачка</div>
-        <div class="num" id="packNum">030</div>
+        <div class="num" id="packNum">001</div>
       </div>
       <span class="pack-chevron">▾</span>
     </button>
@@ -432,7 +432,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v79';
+const APP_VERSION = 'v79.1';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -455,7 +455,7 @@ const locallyPhotographedPositions = new Set(); // ключи "пачка:ном
 const locallyPhotographedPacks = new Set(); // номера пачек — то же самое для общих фото пачки
 let sortAscending = false;
 let packs = {};
-let currentPackNum = '030';
+let currentPackNum = '001';
 let packRequestId = 0; // счётчик заходов в пачку — для отбрасывания устаревших ответов сети
 let syncingPack = false; // идёт ли сейчас загрузка данных пачки с сервера — для спиннера вместо "пусто"
 
