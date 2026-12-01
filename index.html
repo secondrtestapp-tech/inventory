@@ -432,7 +432,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v76';
+const APP_VERSION = 'v77';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -493,6 +493,28 @@ function padPack(n){
   return /^\d+$/.test(s) ? s.padStart(3,'0') : s;
 }
 let packPhotosArr = [];
+// Фото пачки, только что снятое на этом устройстве, на экране лежит как data:-картинка
+// (чтобы не ждать Google). Настоящую ссылку на файл в Google сервер возвращает после
+// загрузки — запоминаем её здесь, чтобы удаление фото знало, какой файл переносить в
+// «Удалённые фото». Если фото удалили раньше, чем оно доехало, — помечаем его, и как
+// только загрузка закончится, файл сразу убирается.
+const packPhotoServerUrls = new Map(); // data:-картинка -> ссылка на файл в Google
+const deletedPackPhotoData = new Set(); // data:-картинки, удалённые до окончания загрузки
+function sendPackPhotoRemove(packNum, url){
+  fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'pack_photo_remove', pack: packNum, url: url }) })
+    .catch(()=>{}); // не критично, если не пройдёт с первого раза — при следующей чистке будет видно на сервере
+}
+// Вызывается, когда сервер подтвердил загрузку фото пачки. Возвращает false, если фото
+// к этому моменту уже удалили (тогда файл тут же уходит в «Удалённые фото»).
+function onPackPhotoUploaded(packNum, dataUrl, serverUrl){
+  if(deletedPackPhotoData.has(dataUrl)){
+    deletedPackPhotoData.delete(dataUrl);
+    if(serverUrl) sendPackPhotoRemove(packNum, serverUrl);
+    return false;
+  }
+  if(serverUrl) packPhotoServerUrls.set(dataUrl, serverUrl);
+  return true;
+}
 
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyph9mWX7eqImQWwJWdaQVyFCZQ4VkPS5wUO7kCfTFTE6NIlmXsRqgdxL01Mu49hI2a4g/exec';
 let knownTexts = [];
@@ -635,6 +657,9 @@ async function retryPendingSaves(){
     if(result.ok){
       await dbDeletePending(item.id);
       sentAny = true;
+      if(item.payload.type === 'pack_photo'){
+        onPackPhotoUploaded(item.payload.pack, item.payload.photo, result.data && result.data.url);
+      }
     } else {
       lastError = { pack: item.payload.pack, posNum: item.payload.posNum, error: result.error };
       logErrorToServer(item.payload.pack, item.payload.posNum, 'повторная попытка из очереди', result.error);
@@ -711,8 +736,9 @@ async function sendPackPhotoToServer(packNum, dataUrl, idx){
   const payload = { type: 'pack_photo', pack: packNum, photo: dataUrl, idx: idx };
   const result = await sendToServer(payload);
   if(result.ok){
-    showToast('Фото пачки сохранено');
-  } else {
+    const kept = onPackPhotoUploaded(packNum, dataUrl, result.data && result.data.url);
+    if(kept) showToast('Фото пачки сохранено');
+  } else if(!deletedPackPhotoData.has(dataUrl)){ // если фото уже удалили — в очередь не ставим
     showToast('Фото не отправлено сейчас — попробую ещё раз');
     await queuePending(payload);
   }
@@ -1178,12 +1204,29 @@ async function addPackPhoto(e){
   sendPackPhotoToServer(currentPackNum, url, packPhotosArr.length);
 }
 function askRemovePackPhoto(url){
-  openConfirm('Удалить это фото?', 'Удалить', true, () => {
+  openConfirm('Удалить это фото?', 'Удалить', true, async () => {
     const i = packPhotosArr.indexOf(url);
     if(i>-1) packPhotosArr.splice(i,1);
     renderPackPhotos();
-    fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'pack_photo_remove', pack: currentPackNum, url: url }) })
-      .catch(()=>{}); // не критично, если не пройдёт с первого раза — при следующей чистке будет видно на сервере
+    let realUrl = url;
+    if(url.startsWith('data:')){
+      // только что снятое фото: на сервер нужно слать не картинку, а ссылку на файл в Google
+      realUrl = packPhotoServerUrls.get(url) || null;
+      if(!realUrl){
+        // ещё не загрузилось — пометим; как только загрузка закончится, файл уйдёт в «Удалённые фото»
+        deletedPackPhotoData.add(url);
+        try{ // а если оно ждёт в очереди отправки — убираем из очереди, чтобы не загружалось вовсе
+          const items = await dbGetAllPending();
+          for(const it of items){
+            if(it.payload && it.payload.type === 'pack_photo' && it.payload.photo === url) await dbDeletePending(it.id);
+          }
+          await updatePendingBadge();
+        } catch(e){ /* не критично */ }
+        return;
+      }
+      packPhotoServerUrls.delete(url);
+    }
+    sendPackPhotoRemove(currentPackNum, realUrl);
   });
 }
 
