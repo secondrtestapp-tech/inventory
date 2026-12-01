@@ -1,0 +1,2090 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>D33 Inventory</title>
+<link rel="icon" href="icon-512.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-512.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="D33 Inventory">
+<style>
+  :root{
+    --ink:#1C1C1A;
+    --ink-soft:#5B5850;
+    --surface:#F3F1EA;
+    --paper:#FFFFFF;
+    --accent:#FF6B1A;
+    --accent-dark:#D9560E;
+    --steel:#4A5568;
+    --line:#E1DDD1;
+    --danger:#C43D3D;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent; touch-action:manipulation;}
+  html,body{margin:0; padding:0; background:var(--surface); color:var(--ink); font-family:var(--sans);}
+  body{display:flex; justify-content:center;}
+  #app{width:100%; max-width:480px; min-height:100vh; background:var(--surface); position:relative; display:flex; flex-direction:column;}
+
+  /* Широкая раскладка (iPad/компьютер) — включается через JS-класс body.wide,
+     то же самое определение "не телефон", что уже используется для камеры и QR.
+     На телефоне ничего из этого не действует вообще. */
+  body.wide{justify-content:flex-start;}
+  body.wide #app{max-width:430px; margin-left:20px;}
+  body.wide .fab{left:20px; width:430px; max-width:430px; transform:none;}
+  body.wide .sheet-backdrop{display:none;} /* список остаётся видимым и кликабельным рядом с открытой панелью, затемнение не нужно */
+  #sheet.wide-panel{
+    left:474px; right:0; bottom:0; top:0; transform:translateX(100%);
+    width:auto; max-width:none; min-width:0;
+    border-radius:0; height:100vh; max-height:100vh;
+    box-shadow:-8px 0 24px rgba(0,0,0,.12);
+    padding:20px 22px calc(20px + env(safe-area-inset-bottom));
+  }
+  body.wide #packListSheet{left:20px; right:auto; transform:translateY(100%); width:430px; max-width:430px;}
+  body.wide #packListSheet.open{transform:translateY(0);}
+  #sheet.wide-panel.open{transform:translateX(0);}
+  #sheet.wide-panel .sheet-handle{display:none;}
+
+  .topbar{
+    background:var(--ink); color:var(--paper);
+    padding:calc(16px + env(safe-area-inset-top)) 18px 14px; display:flex; align-items:center; justify-content:space-between;
+    position:sticky; top:0; z-index:20;
+  }
+  .pack-tag .label{font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:#B9B6AC;}
+  .pack-tag .num{font-family:var(--mono); font-size:22px; font-weight:700; background:var(--accent); color:var(--ink); padding:2px 10px; border-radius:4px; letter-spacing:.02em;}
+  .scan-btn{
+    background:none; border:1px solid #4A4842; color:#E8E6DF; font-family:var(--sans);
+    font-size:13px; padding:8px 12px; border-radius:8px; display:flex; align-items:center; gap:6px;
+  }
+  .pack-tag-btn{background:none; border:none; padding:0; font:inherit; color:inherit; display:flex; align-items:center; gap:6px; text-align:left;}
+  .pack-chevron{color:#8A8780; font-size:11px;}
+
+  .pack-list-item{
+    display:flex; align-items:center; justify-content:space-between; width:100%;
+    padding:13px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface);
+    font-family:var(--sans);
+  }
+  .pack-list-item.active{border-color:var(--accent); background:#FFF3E8;}
+  .pack-list-num{font-family:var(--mono); font-weight:700; font-size:16px; background:var(--accent); color:var(--ink); padding:3px 11px; border-radius:5px;}
+  .pack-list-meta{font-size:13px; color:var(--ink-soft);}
+  .pack-num-input{
+    width:100%; padding:13px; border:1px solid var(--line); border-radius:10px; font-family:var(--mono); font-size:18px;
+    text-align:center; margin-bottom:16px; background:var(--surface); color:var(--ink);
+  }
+  .pack-num-input:focus{outline:2px solid var(--accent); outline-offset:1px;}
+
+  .pack-photos{padding:14px 18px 6px; display:flex; gap:10px; align-items:center; overflow-x:auto;}
+  .thumb-wrap{position:relative; flex:none;}
+  .thumb-wrap .thumb{width:56px; height:56px; border-radius:8px; object-fit:cover; border:1px solid var(--line); display:block;}
+  .thumb-del{
+    position:absolute; top:-6px; right:-6px; width:20px; height:20px; border-radius:50%;
+    background:var(--ink); color:var(--paper); border:2px solid var(--surface); font-size:12px; line-height:1;
+    display:flex; align-items:center; justify-content:center; padding:0;
+  }
+  .add-pack-photo{
+    width:56px; height:56px; border-radius:8px; border:2px dashed #C9C4B4; background:none;
+    display:flex; align-items:center; justify-content:center; flex:none; color:var(--ink-soft);
+  }
+  .add-pack-photo svg{width:22px; height:22px;}
+
+  .section-label{padding:14px 18px 6px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-soft); font-weight:600;}
+  .sort-row{display:flex; align-items:center; justify-content:space-between; gap:10px;}
+  .sort-toggle{
+    background:var(--paper); border:1px solid var(--line); border-radius:20px; padding:5px 12px;
+    font-size:11px; letter-spacing:.04em; text-transform:none; color:var(--ink-soft); font-family:var(--sans); font-weight:600;
+    flex:none; white-space:nowrap;
+  }
+  .sort-toggle:active{background:var(--surface);}
+
+  .positions{padding:0 18px 120px; display:flex; flex-direction:column; gap:10px;}
+  .empty-hint{color:var(--ink-soft); font-size:14px; padding:20px 4px; text-align:center; line-height:1.5;}
+  .loading-hint{color:var(--ink-soft); font-size:16px; padding:56px 4px; text-align:center; line-height:1.5; display:flex; flex-direction:column; align-items:center; gap:16px;}
+  .spinner{display:inline-block; width:38px; height:38px; border:4px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .7s linear infinite;}
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  .position-card{
+    background:var(--paper); border-radius:12px; border:1px solid var(--line);
+    display:flex; align-items:center; gap:12px; padding:14px 12px 14px 14px;
+    animation:pop .25s ease; position:relative;
+  }
+  @keyframes pop{from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:translateY(0)}}
+  /* На iPad, когда список и открытая карточка видны одновременно — активная строка
+     списка "приподнимается" тенью и получает маленькую стрелочку с правого края,
+     указывающую в сторону открытой панели. На iPhone список и карточка никогда не
+     видны вместе, поэтому там это не нужно и не подключается. */
+  body.wide .position-card.active{
+    box-shadow:0 10px 28px rgba(0,0,0,.24);
+    margin-left:-6px;
+    margin-right:-6px;
+  }
+  body.wide .position-card.active::after{
+    content:''; position:absolute; right:-28px; top:50%; transform:translateY(-50%);
+    width:0; height:0; border-top:18px solid transparent; border-bottom:18px solid transparent;
+    border-left:21px solid var(--steel);
+  }
+  .pos-num{
+    font-family:var(--mono); font-weight:700; font-size:14px; color:var(--paper); background:var(--steel);
+    width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center; flex:none;
+  }
+  .pos-body{flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;}
+  .pos-text{font-size:16px; line-height:1.4; word-break:break-word;}
+  .pos-text.placeholder{color:var(--ink-soft); font-style:italic;}
+  .pos-thumbs{display:flex; gap:6px;}
+  .pos-thumbs img{width:34px; height:34px; border-radius:6px; object-fit:cover; border:1px solid var(--line);}
+  .pos-thumbs .more{
+    width:34px; height:34px; border-radius:6px; background:var(--surface); border:1px solid var(--line);
+    display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--ink-soft); font-weight:600;
+  }
+  .qty-badge{
+    flex:none; display:flex; align-items:center; justify-content:center; font-family:var(--mono); font-weight:700; font-size:14px;
+    background:var(--surface); border:1px solid var(--line); color:var(--ink); border-radius:8px; padding:6px 10px; min-width:34px;
+  }
+  .pos-trash{
+    flex:none; width:36px; height:36px; border-radius:9px; border:none; background:var(--surface); color:var(--ink-soft);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .pos-trash svg{width:18px; height:18px;}
+  .pos-trash:active{color:var(--danger);}
+
+  .fab{position:fixed; right:0; bottom:0; max-width:480px; width:100%; display:flex; justify-content:flex-end; padding:0 18px 22px; pointer-events:none; left:50%; transform:translateX(-50%);}
+  .fab button{
+    pointer-events:auto; width:60px; height:60px; border-radius:50%; background:var(--accent); color:var(--ink);
+    border:none; font-size:30px; box-shadow:0 6px 16px rgba(217,86,14,.4); display:flex; align-items:center; justify-content:center;
+  }
+  .fab button:active{background:var(--accent-dark); transform:scale(.96);}
+
+  .sheet-backdrop{position:fixed; inset:0; background:rgba(28,28,26,.45); z-index:40; opacity:0; pointer-events:none; transition:opacity .2s ease;}
+  .sheet-backdrop.open{opacity:1; pointer-events:auto;}
+  .sheet{
+    position:fixed; left:50%; bottom:0; transform:translate(-50%, 100%); transition:transform .28s cubic-bezier(.32,.72,0,1);
+    width:100%; max-width:480px; background:var(--paper); border-radius:20px 20px 0 0; z-index:41;
+    padding:10px 18px calc(20px + env(safe-area-inset-bottom)); max-height:88vh; overflow-y:auto;
+  }
+  .sheet.open{transform:translate(-50%, 0);}
+  .sheet-handle{width:36px; height:4px; background:var(--line); border-radius:2px; margin:6px auto 8px;}
+  .sheet-title{display:flex; align-items:center; gap:8px; margin-bottom:8px;}
+  .field-tabs{display:flex; gap:4px; background:var(--surface); border-radius:8px; padding:3px; flex:none;}
+  .field-tab{padding:6px 12px; border:none; border-radius:6px; background:none; color:var(--ink-soft); font-size:13px; font-weight:600;}
+  .field-tab.active{background:var(--paper); color:var(--ink); box-shadow:0 1px 3px rgba(0,0,0,.1);}
+  .sheet-title .pos-num{width:30px; height:30px; font-size:13px;}
+  .sheet-title h3{margin:0; font-size:15px; color:var(--ink-soft); font-weight:600; flex:1;}
+  .qr-block{display:flex; align-items:center; justify-content:center; flex:none; width:52px; height:52px; padding:4px; background:var(--surface); border-radius:10px; border:1px solid var(--line);}
+  .qr-block img{width:100%; height:100%; border-radius:4px; display:block;}
+
+  .mic-btn{width:42px; height:42px; border-radius:50%; border:none; background:var(--steel); color:var(--paper); display:flex; align-items:center; justify-content:center; transition:.15s; flex:none; position:absolute; right:10px; bottom:10px; z-index:2; box-shadow:0 1px 4px rgba(0,0,0,.15);}
+  .mic-btn svg{width:20px; height:20px;}
+  .mic-btn .check-icon{display:none;}
+  .mic-btn.recording .mic-icon{display:none;}
+  .mic-btn.recording .check-icon{display:block;}
+  .mic-btn.recording{background:var(--danger); animation:pulse 1.1s infinite;}
+  .mic-btn.processing{background:var(--accent-dark); animation:breathe 1s ease-in-out infinite;}
+  @keyframes breathe{0%,100%{opacity:.4;} 50%{opacity:1;}}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(196,61,61,.5)} 70%{box-shadow:0 0 0 10px rgba(196,61,61,0)} 100%{box-shadow:0 0 0 0 rgba(196,61,61,0)}}
+
+  .qty-row{display:flex; align-items:center; justify-content:flex-end; gap:18px; margin-top:14px;}
+  .qty-label{font-size:13px; color:var(--ink-soft); font-weight:600;}
+  .qty-stepper{display:flex; align-items:center; border:1px solid var(--line); border-radius:12px; overflow:hidden;}
+  .qty-stepper button{width:57px; height:57px; border:none; background:var(--surface); color:var(--ink); font-size:26px; font-weight:600; display:flex; align-items:center; justify-content:center;}
+  .qty-stepper button:active{background:var(--line);}
+  .qty-stepper input{width:69px; height:57px; border:none; border-left:1px solid var(--line); border-right:1px solid var(--line); text-align:center; font-size:22px; font-weight:700; font-family:var(--mono); color:var(--ink); background:var(--paper);}
+  .qty-stepper input::-webkit-outer-spin-button, .qty-stepper input::-webkit-inner-spin-button{-webkit-appearance:none; margin:0;}
+
+  .textarea-wrap{position:relative;}
+  #micWave{position:absolute; right:60px; width:195px; bottom:7px; height:48px; z-index:1; display:none; pointer-events:none;}
+  .sheet textarea{width:100%; min-height:180px; line-height:1.4; border:1px solid var(--line); border-radius:10px; padding:10px 56px 70px 12px; font-family:var(--sans); font-size:18px; color:var(--ink); resize:none; background:var(--surface);}
+  .sheet textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
+
+  .photo-row{display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;}
+  .photo-attach{width:52px; height:52px; border-radius:10px; border:2px dashed #C9C4B4; background:none; display:flex; align-items:center; justify-content:center; color:var(--ink-soft); flex:none;}
+  .photo-attach svg{width:22px; height:22px;}
+  .sheet-photo-thumb{width:52px; height:52px; border-radius:10px; object-fit:cover; border:1px solid var(--line); display:block;}
+
+  .sheet-actions{display:flex; gap:10px; margin-top:20px;}
+  .btn-secondary, .btn-primary{flex:1; padding:14px; border-radius:10px; border:none; font-size:15px; font-weight:600; font-family:var(--sans);}
+  .btn-secondary{background:var(--surface); color:var(--ink-soft); border:1px solid var(--line);}
+  .btn-primary{background:var(--ink); color:var(--paper);}
+  .btn-primary:active{background:#000;}
+  .sheet-actions-secondary{display:flex; gap:10px; margin-top:10px;}
+  .btn-delete{flex:1; padding:12px; border-radius:10px; border:1px solid #EFC9C9; background:#FDF3F3; color:var(--danger); font-size:14px; font-weight:600;}
+  .btn-move{flex:1; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-size:14px; font-weight:600;}
+
+  .comment-toggle{margin-top:12px; padding:8px 2px; border:none; background:none; color:var(--steel); font-size:14px; font-weight:600; text-align:left;}
+  .comment-wrap{margin-top:6px;}
+  .comment-wrap textarea{width:100%; min-height:64px; line-height:1.4; border:1px solid var(--line); border-radius:10px; padding:10px 56px 10px 12px; font-family:var(--sans); font-size:15px; color:var(--ink); resize:none; background:var(--surface);}
+  .mic-btn-small{bottom:auto; top:10px;}
+  .pack-comment-pad{padding:0 18px; margin-top:8px;}
+  .field-card{border:1px solid var(--line); border-radius:10px; background:var(--surface); height:200px; overflow-x:hidden; overflow-y:auto;}
+  .field-card textarea{border:none; border-radius:0; background:transparent;}
+  .field-card .notes-row-inline{margin:0; padding:10px 12px 12px; border-top:1px solid var(--line);}
+  .notes-row-inline{margin-top:10px; padding-top:10px; border-top:1px solid var(--line);}
+
+  .note-add-btn{display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:10px; border:2px dashed #C9C4B4; background:none; color:var(--ink-soft); font-size:14px; font-weight:600;}
+  .note-add-btn svg{width:18px; height:18px; flex:none;}
+  .note-add-btn.recording{border-color:var(--danger); color:var(--danger);}
+  .notes-clips{display:flex; flex-direction:column; gap:8px; margin-top:8px;}
+  .note-clip{display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:var(--surface); border:1px solid var(--line);}
+  .note-clip audio{flex:1; height:32px; min-width:0;}
+  .note-clip a.note-clip-link{flex:1; font-size:14px; color:var(--steel); font-weight:600; text-decoration:none;}
+  .note-clip .thumb-del{position:static; flex:none; width:24px; height:24px; border:none;}
+
+  .note{margin:0 18px 18px; padding:12px 14px; background:#FFF3E8; border:1px solid #F3D8BC; border-radius:10px; font-size:12.5px; color:#8A4A17; line-height:1.5;}
+
+  .lightbox{position:fixed; inset:0; background:rgba(10,10,9,.94); z-index:60; display:none; align-items:center; justify-content:center; padding:24px;}
+  .lightbox.open{display:flex;}
+  .lightbox img{max-width:100%; max-height:100%; border-radius:8px;}
+  .lightbox-close{position:absolute; top:20px; right:20px; width:40px; height:40px; border-radius:50%; background:rgba(255,255,255,.15); color:#fff; border:none; font-size:20px;}
+
+  .confirm-overlay{position:fixed; inset:0; background:rgba(28,28,26,.55); z-index:70; display:none; align-items:center; justify-content:center; padding:24px;}
+  .confirm-overlay.open{display:flex;}
+  .confirm-card{background:var(--paper); border-radius:14px; padding:22px 20px; max-width:300px; width:100%; text-align:center;}
+  .confirm-card p{font-size:15px; margin:0 0 18px; color:var(--ink); line-height:1.4;}
+  .confirm-actions{display:flex; gap:10px;}
+  .btn-danger{flex:1; padding:13px; border-radius:10px; border:none; font-size:15px; font-weight:600; font-family:var(--sans); background:var(--danger); color:#fff;}
+  .btn-primary-confirm{flex:1; padding:13px; border-radius:10px; border:none; font-size:15px; font-weight:600; font-family:var(--sans); background:var(--ink); color:var(--paper);}
+
+  .toast{
+    position:fixed; left:50%; bottom:100px; transform:translateX(-50%) translateY(10px); max-width:82%; text-align:center;
+    background:var(--ink); color:var(--paper); padding:10px 16px; border-radius:20px; font-size:13px;
+    opacity:0; pointer-events:none; transition:opacity .2s ease, transform .2s ease; z-index:80;
+  }
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(0);}
+
+  .suggest-box{
+    background:var(--paper); border:1px solid var(--line); border-radius:10px; margin-top:6px;
+    max-height:170px; overflow-y:auto; display:none;
+  }
+  .suggest-item{padding:10px 12px; font-size:14px; color:var(--ink); border-bottom:1px solid var(--line);}
+  .suggest-item:last-child{border-bottom:none;}
+  .suggest-item:active{background:var(--surface);}
+
+  .pending-badge{
+    width:100%; text-align:center; background:#FDECC8; color:#8A4A17; font-size:12.5px; font-weight:700;
+    padding:8px; border:none; display:none; align-items:center; justify-content:center; gap:6px; font-family:var(--sans);
+  }
+  .pending-badge:active{background:#FBE0A8;}
+</style>
+</head>
+<body>
+<div id="versionBadge" style="position:fixed; top:8px; right:8px; background:#111; color:#39FF14; font-family:monospace; font-size:11px; padding:3px 9px; border-radius:6px; z-index:100; opacity:.85;"></div>
+<div id="app">
+
+  <div class="topbar">
+    <button class="pack-tag-btn" onclick="openPackListNormal()">
+      <div class="pack-tag">
+        <div class="label">Пачка</div>
+        <div class="num" id="packNum">030</div>
+      </div>
+      <span class="pack-chevron">▾</span>
+    </button>
+    <button class="scan-btn" onclick="askNewPack()">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20v.01"/></svg>
+      сканировать другую
+    </button>
+  </div>
+
+  <button class="pending-badge" id="pendingBadge" onclick="retryPendingSaves()"></button>
+
+  <div class="section-label">Фото пачки целиком</div>
+  <div class="pack-photos" id="packPhotos">
+    <button class="add-pack-photo" id="addPackPhotoBtn" onclick="document.getElementById('packPhotoInput').click()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+    </button>
+    <div class="qr-block" id="packQrBlock" style="display:none; width:56px; height:56px;" title="отсканируй с iPhone, чтобы открыть эту пачку там">
+      <img id="packQrImg" src="" alt="QR-код пачки">
+    </div>
+    <input type="file" id="packPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addPackPhoto(event)">
+  </div>
+
+  <div class="pack-comment-pad">
+    <button class="comment-toggle" id="packCommentToggle" onclick="togglePackComment()">+ комментарий к пачке</button>
+    <div class="field-card" id="packCommentWrap" style="display:none;">
+      <div class="textarea-wrap comment-wrap">
+        <textarea id="packCommentText" placeholder="Необязательный комментарий к пачке" rows="2" onblur="savePackComment()"></textarea>
+        <button class="mic-btn mic-btn-small" id="packCommentMicBtn" onclick="togglePackMic('comment')">
+          <svg class="mic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+          <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+        </button>
+      </div>
+
+      <div class="notes-row-inline">
+        <button class="note-add-btn" id="packNoteAddBtn" onclick="togglePackMic('note')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+          <span>наговорить заметку</span>
+        </button>
+        <div class="notes-clips" id="packNotesClips"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-label sort-row">
+    <span>Позиции в пачке (<span id="posCount">0</span>)</span>
+    <button class="sort-toggle" id="sortToggle" onclick="toggleSort()">сначала новые</button>
+  </div>
+  <div class="positions" id="positions">
+    <div class="empty-hint" id="emptyHint">Пока пусто. Нажми «+» внизу, чтобы добавить первую позицию.</div>
+    <div class="loading-hint" id="loadingHint" style="display:none;"><span class="spinner"></span><span style="font-weight:600;">загружаю позиции…</span></div>
+  </div>
+
+  <div class="fab"><button onclick="openSheetNew()">+</button></div>
+
+  <div class="sheet-backdrop" id="backdrop" onclick="closeSheet()"></div>
+  <div class="sheet" id="sheet" onclick="blurTextareaIfTappedOutside(event)">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">
+      <div class="pos-num" id="sheetNum">—</div>
+      <h3 id="sheetTitleText">Новая позиция</h3>
+      <div class="field-tabs">
+        <button class="field-tab active" id="tabNameBtn" onclick="switchFieldTab('name')">Название</button>
+        <button class="field-tab" id="tabCommentBtn" onclick="switchFieldTab('comment')">Комментарий</button>
+      </div>
+    </div>
+
+    <div class="field-card">
+      <div class="textarea-wrap">
+        <textarea id="posText" placeholder="Например: опора 1.5 м — или — деталь номер 26" oninput="onPosTextInput()"></textarea>
+        <textarea id="commentText" placeholder="Необязательный комментарий" style="display:none;"></textarea>
+        <canvas id="micWave" width="195" height="56" style="display:none;"></canvas>
+        <button class="mic-btn" id="micBtn" onclick="toggleMic(activeFieldTab)">
+          <svg class="mic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+          <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+        </button>
+      </div>
+
+      <div class="notes-row-inline" id="sheetNotesSection" style="display:none;">
+        <button class="note-add-btn" id="noteAddBtn" onclick="toggleMic('note')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+          <span>наговорить заметку</span>
+        </button>
+        <div class="notes-clips" id="sheetNotesClips"></div>
+      </div>
+    </div>
+
+    <div class="suggest-box" id="suggestBox"></div>
+
+    <div class="qty-row">
+      <span class="qty-label">Количество</span>
+      <div class="qty-stepper">
+        <button type="button" onclick="changeQty(-1)">−</button>
+        <input type="number" id="qtyInput" value="1" min="1" inputmode="numeric">
+        <button type="button" onclick="changeQty(1)">+</button>
+      </div>
+    </div>
+
+    <div class="photo-row" id="sheetPhotoRow">
+      <button class="photo-attach" id="sheetPhotoAttachBtn" onclick="document.getElementById('posPhotoInput').click()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      </button>
+      <div class="qr-block" id="qrBlock" style="display:none;" title="отсканируй с iPhone, чтобы открыть эту позицию там">
+        <img id="qrImg" src="" alt="QR-код позиции">
+      </div>
+      <input type="file" id="posPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addSheetPhoto(event)">
+    </div>
+
+    <div class="sheet-actions">
+      <button class="btn-secondary" onclick="closeSheet()">Отмена</button>
+      <button class="btn-primary" onclick="saveSheet()" id="saveBtn">Закрыть позицию</button>
+    </div>
+    <div class="sheet-actions-secondary" id="secondaryActionsRow" style="display:none;">
+      <button class="btn-move" id="moveBtn" onclick="askMovePosition()">Перенести</button>
+      <button class="btn-delete" id="deleteBtn" onclick="askDeleteFromSheet()">Удалить</button>
+    </div>
+  </div>
+
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <button class="lightbox-close" onclick="closeLightbox(event)">✕</button>
+    <img id="lightboxImg" src="">
+  </div>
+
+  <div class="confirm-overlay" id="confirmOverlay">
+    <div class="confirm-card">
+      <p id="confirmText">Удалить эту позицию?</p>
+      <div class="confirm-actions">
+        <button class="btn-secondary" onclick="closeConfirm()">Отмена</button>
+        <button class="btn-danger" id="confirmActionBtn" onclick="runConfirmedAction()">Удалить</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-backdrop" id="packListBackdrop" onclick="closePackList()"></div>
+  <div class="sheet" id="packListSheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title"><h3 style="flex:1" id="packListTitle">Все пачки</h3></div>
+    <div id="packListItems" style="display:flex; flex-direction:column; gap:8px; max-height:50vh; overflow-y:auto;"></div>
+    <div class="sheet-actions" style="margin-top:16px;">
+      <button class="btn-primary" style="flex:1" onclick="askNewPack()">+ Новая / другая пачка</button>
+    </div>
+  </div>
+
+  <div class="confirm-overlay" id="newPackOverlay">
+    <div class="confirm-card">
+      <p>Номер пачки (скан / ввод)</p>
+      <input type="text" id="newPackNumInput" class="pack-num-input" inputmode="numeric" placeholder="напр. 031">
+      <div class="confirm-actions">
+        <button class="btn-secondary" onclick="closeNewPackModal()">Отмена</button>
+        <button class="btn-primary" onclick="confirmNewPack()">Открыть</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+</div>
+
+<script>
+const APP_VERSION = 'v79';
+let positions = [];
+let posCounter = 0;
+let nextId = 1;
+let editingId = null;
+let sheetOriginalSnapshot = null; // текст/количество/фото/аудио/комментарий на момент открытия карточки — с этим сверяем при автосохранении
+let sheetPhotos = [];
+let sheetComment = ''; // текст комментария текущей открытой карточки
+let activeFieldTab = 'name'; // 'name' | 'comment' — какая вкладка сейчас активна в карточке позиции
+let sheetAudioClips = []; // { url, role } — url это либо data:... (свежая запись), либо обычная ссылка (уже сохранённая); role: 'dictation' (диктовка названия/комментария) или 'note' (звуковая заметка)
+let recording = false;
+let recordingTarget = null; // 'name' | 'comment' | 'note' — куда идёт текущая запись
+let mediaRecorder = null;
+let audioChunks = [];
+let micStream = null;
+let waveAudioCtx = null;
+let waveAnalyser = null;
+let waveAnimFrame = null;
+let speechFrames = 0; // сколько кадров записи звук был уверенно громче фонового шума (не единичный всплеск)
+const locallyPhotographedPositions = new Set(); // ключи "пачка:номер_позиции" — сфотографированы в этой сессии, сервер их фото не подменяет
+const locallyPhotographedPacks = new Set(); // номера пачек — то же самое для общих фото пачки
+let sortAscending = false;
+let packs = {};
+let currentPackNum = '030';
+let packRequestId = 0; // счётчик заходов в пачку — для отбрасывания устаревших ответов сети
+let syncingPack = false; // идёт ли сейчас загрузка данных пачки с сервера — для спиннера вместо "пусто"
+
+const VIEW_STATE_KEY = 'opis_last_view_D33';
+
+// Запоминает, какую пачку и (если открыта) какую именно позицию видел человек —
+// чтобы после обновления страницы вернуть его туда же, а не всегда на пачку "030".
+// Хранит номер позиции (не внутренний id — он каждый раз генерируется заново при
+// загрузке с сервера и не переживает обновление страницы).
+function saveViewState(posNum){
+  try{
+    localStorage.setItem(VIEW_STATE_KEY, JSON.stringify({ pack: currentPackNum, posNum: posNum ?? null }));
+  } catch(e){ /* localStorage недоступен (приватный режим и т.п.) — просто не запоминаем */ }
+}
+function loadViewState(){
+  try{
+    const raw = localStorage.getItem(VIEW_STATE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch(e){ return null; }
+}
+
+function debugLog(msg){
+  const el = document.getElementById('debugLog');
+  if(!el) return;
+  const t = new Date();
+  const time = String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+':'+String(t.getSeconds()).padStart(2,'0')+'.'+String(t.getMilliseconds()).padStart(3,'0');
+  el.textContent += `[${time}] ${msg}\n`;
+  el.scrollTop = el.scrollHeight;
+}
+
+// показывает номер пачки на экране в три знака (030, 001, 999) —
+// саму пачку для сверки с сервером (currentPackNum) это не трогает
+function padPack(n){
+  const s = String(n);
+  return /^\d+$/.test(s) ? s.padStart(3,'0') : s;
+}
+let packPhotosArr = [];
+// Фото пачки, только что снятое на этом устройстве, на экране лежит как data:-картинка
+// (чтобы не ждать Google). Настоящую ссылку на файл в Google сервер возвращает после
+// загрузки — запоминаем её здесь, чтобы удаление фото знало, какой файл переносить в
+// «Удалённые фото». Если фото удалили раньше, чем оно доехало, — помечаем его, и как
+// только загрузка закончится, файл сразу убирается.
+const packPhotoServerUrls = new Map(); // data:-картинка -> ссылка на файл в Google
+const deletedPackPhotoData = new Set(); // data:-картинки, удалённые до окончания загрузки
+function sendPackPhotoRemove(packNum, url){
+  fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'pack_photo_remove', pack: packNum, url: url }) })
+    .catch(()=>{}); // не критично, если не пройдёт с первого раза — при следующей чистке будет видно на сервере
+}
+// Вызывается, когда сервер подтвердил загрузку фото пачки. Возвращает false, если фото
+// к этому моменту уже удалили (тогда файл тут же уходит в «Удалённые фото»).
+function onPackPhotoUploaded(packNum, dataUrl, serverUrl){
+  if(deletedPackPhotoData.has(dataUrl)){
+    deletedPackPhotoData.delete(dataUrl);
+    if(serverUrl) sendPackPhotoRemove(packNum, serverUrl);
+    return false;
+  }
+  if(serverUrl) packPhotoServerUrls.set(dataUrl, serverUrl);
+  return true;
+}
+
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz9Z4hbUEKGlRPYxtkpRlbPwxDhwtZqo5LJ2zL3fn8HSeRZjqsn8HJDxv8LAJRs-osMoA/exec';
+let knownTexts = [];
+
+function showToast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(()=>t.classList.remove('show'), 2200);
+}
+
+/* ---------- офлайн-хранилище (IndexedDB) для неотправленных данных ---------- */
+const DB_NAME = 'opisDB_D33';
+const STORE_NAME = 'pending';
+let dbPromise = null;
+
+function openDB(){
+  if(dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    try{
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch(e){ reject(e); }
+  });
+  return dbPromise;
+}
+async function dbAddPending(payload){
+  try{
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).add({ payload, ts: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch(e){ /* хранилище недоступно — данные просто не встанут в очередь */ }
+}
+async function dbGetAllPending(){
+  try{
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch(e){ return []; }
+}
+async function dbDeletePending(id){
+  try{
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch(e){ /* ignore */ }
+}
+
+// Убирает из очереди неотправленных сохранений все более старые попытки именно по этой
+// позиции — иначе устаревшая отложенная запись рано или поздно уйдёт на сервер сама
+// и перепишет уже более свежие, успешно сохранённые данные обратно на старые.
+async function dbDeletePendingForPosition(pack, posNum){
+  try{
+    const items = await dbGetAllPending();
+    const stale = items.filter(it =>
+      it.payload && it.payload.type === 'position' &&
+      String(it.payload.pack) === String(pack) &&
+      Number(it.payload.posNum) === Number(posNum)
+    );
+    for(const it of stale) await dbDeletePending(it.id);
+  } catch(e){ /* ignore */ }
+}
+
+let pendingCount = 0;
+
+async function updatePendingBadge(){
+  const badge = document.getElementById('pendingBadge');
+  const items = await dbGetAllPending();
+  pendingCount = items.length;
+  if(pendingCount > 0){
+    badge.textContent = '⏳ Не отправлено: ' + pendingCount + ' — не закрывай страницу, попробую снова';
+    badge.style.display = 'flex';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+async function queuePending(payload){
+  if(payload.type === 'position'){
+    await dbDeletePendingForPosition(payload.pack, payload.posNum);
+  }
+  await dbAddPending(payload);
+  await updatePendingBadge();
+}
+
+const loggedErrors = new Set(); // не шлём в лог одну и ту же ошибку по кругу каждые 20 секунд
+
+// Отправляет короткое сообщение об ошибке на сервер, который дописывает его в лог на GitHub.
+// Специально ничего не ждёт и не бросает исключений — логирование не должно мешать
+// или ломать основную работу приложения, даже если само логирование не удалось.
+function logErrorToServer(pack, posNum, context, errorText){
+  try{
+    const key = pack + ':' + posNum + ':' + context + ':' + errorText;
+    if(loggedErrors.has(key)) return;
+    loggedErrors.add(key);
+    fetch(APPS_SCRIPT_URL, {
+      method: 'POST',
+      body: JSON.stringify({ type:'log_error', pack:pack, posNum:posNum, context:context, error:errorText })
+    }).catch(()=>{});
+  } catch(e){ /* игнорируем — логирование не критично */ }
+}
+
+let inflightSends = 0; // сколько отправок на сервер идёт прямо сейчас — пока они идут, перезагружаться нельзя
+async function sendToServer(payload){
+  inflightSends++;
+  try{
+    const res = await fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify(payload) });
+    const data = await res.json();
+    if(data && data.ok) return { ok:true, data };
+    return { ok:false, error: (data && data.error) || 'сервер вернул ошибку' };
+  } catch(e){
+    return { ok:false, error: 'нет связи (' + e.message + ')' };
+  } finally {
+    inflightSends--;
+  }
+}
+
+// Автообновление. Ярлык на экране «Домой» может долго держать старую версию страницы
+// в кэше. Поэтому при запуске и при возврате в приложение сверяем свою версию с той,
+// что реально лежит на сервере (запрос без кэша), и если они разные — открываем
+// страницу заново с новым адресом (?v=…), которого в кэше нет. Ничего не показываем.
+// Перезагружаемся только когда это безопасно: нет открытой карточки, неотправленных
+// данных, идущих отправок и записи голоса — иначе просто попробуем в следующий раз.
+function safeToReload(){
+  const sheetOpen = document.getElementById('sheet').classList.contains('open');
+  const recordingNow = recording || (mediaRecorder && mediaRecorder.state === 'recording');
+  return !sheetOpen && !recordingNow && !savingPosition && inflightSends === 0 && pendingCount === 0;
+}
+async function checkForNewVersion(atStart){
+  try{
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const base = window.location.origin + window.location.pathname;
+    const res = await fetch(base + '?_=' + Date.now(), { cache:'no-store', signal: ctrl.signal });
+    clearTimeout(timer);
+    if(!res.ok) return false;
+    const m = (await res.text()).match(/const APP_VERSION = '([^']+)'/);
+    if(!m || m[1] === APP_VERSION) return false;
+    const serverVersion = m[1];
+    if(!atStart && !safeToReload()) return false;
+    try{ // защита от бесконечной перезагрузки: на одну и ту же версию переходим только один раз
+      if(sessionStorage.getItem('opis_reload_target_D33') === serverVersion) return false;
+      sessionStorage.setItem('opis_reload_target_D33', serverVersion);
+    } catch(e){ /* sessionStorage недоступен — не страшно */ }
+    const u = new URL(window.location.href);
+    u.searchParams.set('v', serverVersion);
+    window.location.replace(u.toString());
+    return true;
+  } catch(e){
+    return false; // нет связи или сервер не ответил — просто работаем как есть
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden) checkForNewVersion(false);
+});
+
+async function retryPendingSaves(){
+  const items = await dbGetAllPending();
+  if(!items.length) return;
+  debugLog(`retryPendingSaves: в очереди ${items.length} шт: ` + items.map(it=>`[пачка=${it.payload.pack},поз=${it.payload.posNum},тип=${it.payload.type}]`).join(' '));
+  let sentAny = false;
+  let lastError = null;
+  for(const item of items){
+    const result = await sendToServer(item.payload);
+    debugLog(`  отправка пачка=${item.payload.pack} поз=${item.payload.posNum}: ${result.ok ? 'OK' : 'ошибка: '+result.error}`);
+    if(result.ok){
+      await dbDeletePending(item.id);
+      sentAny = true;
+      if(item.payload.type === 'pack_photo'){
+        onPackPhotoUploaded(item.payload.pack, item.payload.photo, result.data && result.data.url);
+      }
+    } else {
+      lastError = { pack: item.payload.pack, posNum: item.payload.posNum, error: result.error };
+      logErrorToServer(item.payload.pack, item.payload.posNum, 'повторная попытка из очереди', result.error);
+    }
+  }
+  await updatePendingBadge();
+  if(pendingCount === 0 && sentAny){
+    showToast('Все отложенные данные отправлены в Google');
+  } else if(lastError){
+    showToast(`Не отправлено (пачка ${lastError.pack}, поз. ${lastError.posNum}): ${lastError.error}`);
+  }
+}
+
+window.addEventListener('online', retryPendingSaves);
+setInterval(retryPendingSaves, 20000);
+window.addEventListener('beforeunload', function(e){
+  if(pendingCount > 0){
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+// подмешивает то, что ещё не долетело до Google (из офлайн-очереди), в текущий вид пачки —
+// чтобы оно не "пропадало" из списка, пока реально отправляется
+async function mergePendingIntoCurrentPack(){
+  const items = await dbGetAllPending();
+  const before = positions.length;
+  items.forEach(item => {
+    const p = item.payload;
+    if(String(p.pack) !== String(currentPackNum)) return;
+    if(p.type === 'position'){
+      const exists = positions.some(pos => pos.num === Number(p.posNum));
+      if(!exists){
+        positions.push({ id: nextId++, num: Number(p.posNum), text: p.text || null, qty: p.qty || 1, photos: Array.isArray(p.photos) ? p.photos : (p.photos ? [p.photos] : []), pending: true });
+      }
+    } else if(p.type === 'pack_photo'){
+      if(!packPhotosArr.includes(p.photo)) packPhotosArr.push(p.photo);
+    }
+  });
+  if(items.length) debugLog(`mergePending: pack=${currentPackNum}, всего в очереди ${items.length}, позиций было ${before} стало ${positions.length}`);
+}
+
+async function sendPositionToServer(packNum, posObj){
+  const payload = {
+    type: 'position',
+    pack: packNum,
+    posNum: posObj.num,
+    qty: posObj.qty,
+    text: posObj.text,
+    comment: posObj.comment || '',
+    photos: posObj.photos || [],
+    audioClips: posObj.audioClips || []
+  };
+  const result = await sendToServer(payload);
+  savingPosition = false; // отправка завершена (успешно или нет) — фоновая синхронизация может продолжать
+  if(result.ok){
+    const sentCount = payload.photos.length;
+    const savedCount = (result.data && Array.isArray(result.data.photoUrls)) ? result.data.photoUrls.length : null;
+    const photoNote = sentCount ? ` (фото: отправлено ${sentCount}${savedCount !== null ? ', сервер сохранил ' + savedCount : ''})` : '';
+    showToast('Сохранено в Google' + photoNote);
+    if(posObj.text && !knownTexts.includes(posObj.text)) knownTexts.push(posObj.text);
+    delete posObj.pending;
+    await dbDeletePendingForPosition(packNum, posObj.num); // на случай если по этой позиции в очереди уже висела более старая попытка
+    await updatePendingBadge();
+    render();
+  } else {
+    showToast('Не отправлено сейчас — сохранил локально, попробую ещё раз');
+    logErrorToServer(packNum, posObj.num, 'первая попытка сохранения', result.error);
+    await queuePending(payload);
+  }
+}
+
+async function sendPackPhotoToServer(packNum, dataUrl, idx){
+  const payload = { type: 'pack_photo', pack: packNum, photo: dataUrl, idx: idx };
+  const result = await sendToServer(payload);
+  if(result.ok){
+    const kept = onPackPhotoUploaded(packNum, dataUrl, result.data && result.data.url);
+    if(kept) showToast('Фото пачки сохранено');
+  } else if(!deletedPackPhotoData.has(dataUrl)){ // если фото уже удалили — в очередь не ставим
+    showToast('Фото не отправлено сейчас — попробую ещё раз');
+    await queuePending(payload);
+  }
+}
+
+/* ---------- автоподсказки: матч с начала слова, минимум 2 символа ---------- */
+function onPosTextInput(){
+  const raw = document.getElementById('posText').value.trim();
+  const val = raw.toLowerCase();
+  const box = document.getElementById('suggestBox');
+  if(val.length < 2){ box.style.display='none'; box.innerHTML=''; return; }
+  const matches = knownTexts.filter(t => {
+    const lower = t.toLowerCase();
+    if(lower === val) return false;
+    return lower.split(/\s+/).some(word => word.startsWith(val));
+  }).slice(0,5);
+  if(!matches.length){ box.style.display='none'; box.innerHTML=''; return; }
+  box.innerHTML = matches.map(t => `<div class="suggest-item" onclick="pickSuggestion(this)">${t}</div>`).join('');
+  box.style.display = 'block';
+}
+function pickSuggestion(el){
+  document.getElementById('posText').value = el.textContent;
+  const box = document.getElementById('suggestBox');
+  box.style.display = 'none';
+  box.innerHTML = '';
+}
+function hideSuggestions(){
+  const box = document.getElementById('suggestBox');
+  box.style.display = 'none';
+  box.innerHTML = '';
+}
+
+function toggleSort(){
+  sortAscending = !sortAscending;
+  document.getElementById('sortToggle').textContent = sortAscending ? 'по номеру ↑' : 'сначала новые';
+  render();
+}
+
+function askNewPack(){
+  document.getElementById('newPackNumInput').value = '';
+  closePackList();
+  document.getElementById('newPackOverlay').classList.add('open');
+}
+function closeNewPackModal(){
+  document.getElementById('newPackOverlay').classList.remove('open');
+}
+function confirmNewPack(){
+  let v = document.getElementById('newPackNumInput').value.trim();
+  if(!v) return;
+  document.getElementById('newPackOverlay').classList.remove('open');
+  if(packListMode === 'move'){
+    const targetPack = padPack(v);
+    if(targetPack === currentPackNum){ showToast('Это и есть текущая пачка'); packListMode = null; return; }
+    askConfirmMove(targetPack);
+    return;
+  }
+  switchToPack(v);
+}
+
+// Подтверждение переноса — то же самое окно, что и для удаления, но с нейтральной
+// кнопкой "Перенести", а не "Удалить", и с конкретным указанием откуда и что именно
+// переносится, а не только куда.
+function askConfirmMove(targetPack){
+  const text = `Перенести позицию ${moveSourcePosNum}<br>из пачки ${currentPackNum} в пачку ${targetPack}?`;
+  openConfirm(text, 'Перенести', false, () => doMovePosition(targetPack));
+}
+
+async function doMovePosition(targetPack){
+  const sourcePack = currentPackNum;
+  const sourceNum = moveSourcePosNum;
+  packListMode = null;
+
+  // Позиция сразу пропадает из текущего списка и карточка закрывается — она уже не
+  // относится к этой пачке, ждать ответа сервера незачем, чтобы это увидеть.
+  positions = positions.filter(x => x.num !== sourceNum);
+  document.getElementById('backdrop').classList.remove('open');
+  document.getElementById('sheet').classList.remove('open');
+  savingPosition = false;
+  render();
+
+  const payload = { type:'move_position', pack: sourcePack, posNum: sourceNum, targetPack: targetPack };
+  const result = await sendToServer(payload);
+  if(result.ok){
+    const newNum = result.data && result.data.newNum;
+    showToast(`Перенесено в пачку ${targetPack}` + (newNum ? `, позиция №${newNum}` : ''));
+  } else {
+    logErrorToServer(sourcePack, sourceNum, 'перенос в пачку ' + targetPack, result.error);
+    queuePending(payload);
+    showToast('Перенос не прошёл сейчас — попробую ещё раз позже');
+  }
+}
+
+// забирает из Google ВСЕ строки, обновляет список известных текстов (для подсказок)
+// и возвращает то, что относится именно к указанной пачке
+async function syncFromServer(num){
+  try{
+    const res = await fetch(APPS_SCRIPT_URL);
+    const data = await res.json();
+    const rows = data.positions || [];
+
+    const textSet = new Set(knownTexts);
+    rows.forEach(r => { if(r.text) textSet.add(r.text); });
+    knownTexts = [...textSet];
+
+    const packRows = rows.filter(r => String(r.pack) === String(num));
+    const posRows = packRows.filter(r => r.num !== null && r.num !== '' && r.num !== undefined);
+    const packPhotoRow = packRows.find(r => r.num === null || r.num === '' || r.num === undefined);
+
+    return {
+      positions: posRows.map(r => ({
+        id: nextId++, num: Number(r.num), text: r.text || null, comment: r.comment || null,
+        qty: Number(r.qty) || 1, photos: Array.isArray(r.photos) ? r.photos : (r.photos ? [r.photos] : []),
+        audioLinks: Array.isArray(r.audioLinks) ? r.audioLinks : []
+      })),
+      packPhotos: packPhotoRow ? (packPhotoRow.photos || []) : [],
+      packComment: packPhotoRow ? (packPhotoRow.comment || '') : '',
+      packAudioLinks: packPhotoRow ? (Array.isArray(packPhotoRow.audioLinks) ? packPhotoRow.audioLinks : []) : []
+    };
+  } catch(e){
+    return null;
+  }
+}
+
+let backgroundSyncing = false; // защита от повторного захода, если предыдущий запрос ещё не завершился
+let savingPosition = false; // идёт ли прямо сейчас отправка позиции на сервер — фоновая синхронизация в это время не лезет
+
+// Раз в 10-15 секунд тихо подтягивает свежие данные текущей пачки с сервера — сценарий
+// "один человек попеременно работает на iPad и iPhone в одной и той же пачке". Открытая
+// карточка позиции (её текстовое поле) при этом не трогается вообще: то, что печатается
+// в поле "название", читается из positions[] только в момент открытия карточки, а не
+// обновляется на лету — так что фоновое обновление списка физически не может затереть
+// несохранённый текст.
+// Сравнение "по содержимому", не по служебному id (он у каждой позиции пересоздаётся
+// заново при каждой синхронизации) — используется, чтобы понять, реально ли что-то
+// изменилось, и не перерисовывать список без нужды.
+function positionsSignature(posArr){
+  return JSON.stringify(
+    posArr.slice().sort((a,b)=>a.num-b.num).map(p=>({num:p.num, text:p.text, qty:p.qty, comment:p.comment, photos:p.photos, audioLinks:p.audioLinks}))
+  );
+}
+
+async function backgroundSync(){
+  if(backgroundSyncing || recording || syncingPack) return; // не мешаем себе, если уже что-то синхронизируется или идёт запись голоса
+  if(!currentPackNum) return;
+  backgroundSyncing = true;
+  try{
+    const packAtStart = currentPackNum;
+    const fresh = await syncFromServer(packAtStart);
+    if(!fresh) return; // сеть подвела — тихо пробуем в следующий раз
+    if(packAtStart !== currentPackNum) return; // пока шёл запрос, человек уже переключился на другую пачку
+
+    const mergedPositions = fresh.positions.map(fp => {
+      if(locallyPhotographedPositions.has(currentPackNum + ':' + fp.num)){
+        const existing = positions.find(p => p.num === fp.num);
+        if(existing) return { ...fp, photos: existing.photos };
+      }
+      return fp;
+    });
+    const mergedPackPhotos = locallyPhotographedPacks.has(currentPackNum) ? packPhotosArr : fresh.packPhotos;
+
+    // Сверяем со всем, что уже показано на экране — если реально ничего не поменялось
+    // (никто не работал параллельно с другого устройства), молча выходим, не трогая
+    // список: раньше список перестраивался на каждом цикле безусловно, отсюда было
+    // заметное постоянное подёргивание экрана каждые 10-15 секунд без всякой причины.
+    const changed = positionsSignature(mergedPositions) !== positionsSignature(positions) ||
+                     JSON.stringify(mergedPackPhotos) !== JSON.stringify(packPhotosArr);
+    if(!changed) return;
+
+    positions = mergedPositions;
+    packPhotosArr = mergedPackPhotos;
+    posCounter = Math.max(0, posCounter, ...positions.map(p=>p.num));
+    await mergePendingIntoCurrentPack();
+    renderPackPhotos();
+    render();
+    refreshOpenSheetIfUntouched(); // открытую карточку тоже тихо освежаем, если это безопасно
+  } finally {
+    backgroundSyncing = false;
+  }
+}
+
+// Если сейчас открыта карточка позиции — обновляет то, что на ней видно, свежими
+// данными. Текст и количество — только если их не трогали (сверяем со снимком,
+// который сделали при открытии), иначе можно затереть то, что человек ещё печатает.
+// Фото — обновляем всегда, кроме случая, когда в этой самой карточке есть местные,
+// ещё не подтверждённые сервером снимки (актуально для телефона, где есть камера —
+// на iPad, где камеры в карточке нет вообще, это условие просто никогда не сработает).
+function refreshOpenSheetIfUntouched(){
+  const sheetEl = document.getElementById('sheet');
+  if(!sheetEl.classList.contains('open') || editingId === null || !sheetOriginalSnapshot) return;
+  const num = parseInt(document.getElementById('sheetNum').textContent);
+  const p = positions.find(x => x.num === num);
+  if(!p) return;
+
+  const text = document.getElementById('posText').value.trim();
+  const qty = Math.max(1, parseInt(document.getElementById('qtyInput').value) || 1);
+  const comment = document.getElementById('commentText').value.trim();
+
+  const textUnchanged = text === sheetOriginalSnapshot.text && qty === sheetOriginalSnapshot.qty;
+  if(textUnchanged){
+    document.getElementById('posText').value = p.text || '';
+    document.getElementById('qtyInput').value = p.qty || 1;
+    sheetOriginalSnapshot.text = p.text || '';
+    sheetOriginalSnapshot.qty = p.qty || 1;
+  }
+
+  const commentUnchanged = comment === sheetOriginalSnapshot.comment;
+  if(commentUnchanged){
+    document.getElementById('commentText').value = p.comment || '';
+    sheetOriginalSnapshot.comment = p.comment || '';
+  }
+
+  if(!locallyPhotographedPositions.has(currentPackNum + ':' + num)){
+    sheetPhotos = [...p.photos];
+    sheetOriginalSnapshot.photos = JSON.stringify(p.photos || []);
+    renderSheetPhotos();
+  }
+
+  // Аудио-клипы (диктовка и звуковые заметки) — в отличие от фото, их можно записать
+  // и на iPad (микрофон не ограничен так же, как камера), значит риск затереть
+  // локально записанное реальный. Обновляем только если ничего нового не записывали.
+  const audioUnchanged = JSON.stringify(sheetAudioClips) === sheetOriginalSnapshot.audioClips;
+  if(audioUnchanged){
+    sheetAudioClips = (p.audioLinks || []).map(url => ({ url: url, role: 'note' }));
+    sheetOriginalSnapshot.audioClips = JSON.stringify(sheetAudioClips);
+    renderSheetNotes();
+  }
+}
+
+async function switchToPack(rawNum){
+  const num = padPack(rawNum);
+  // На широкой раскладке (iPad) карточка позиции не перекрывает список — можно
+  // переключить пачку, пока карточка открыта. Раньше она просто оставалась висеть
+  // от старой пачки; теперь сначала тихо сохраняем то, что в ней есть, и закрываем.
+  const sheetEl = document.getElementById('sheet');
+  if(sheetEl.classList.contains('open')){
+    autoSaveIfSheetOpen();
+    document.getElementById('backdrop').classList.remove('open');
+    sheetEl.classList.remove('open');
+    stopMicVisual();
+  }
+  debugLog(`switchToPack(${rawNum}) → ${num}, cache=${packs[num]?('есть,'+packs[num].positions.length+'поз'):'нет'}`);
+  // сохраняем локальный снимок текущей пачки — для мгновенного переключения офлайн
+  packs[currentPackNum] = {
+    photos: [...packPhotosArr],
+    positions: positions.map(p=>({...p, photos:[...p.photos]})),
+    posCounter: posCounter,
+    comment: packCommentValue,
+    audioClips: [...packAudioClipsArr]
+  };
+  currentPackNum = num;
+  saveViewState(null); // новая пачка — открытой позиции пока нет
+  const myRequestId = ++packRequestId; // метка именно этого захода в пачку
+  debugLog(`  requestId=${myRequestId}`);
+  document.getElementById('packNum').textContent = num;
+  updatePackQrBlock();
+  sortAscending = false;
+  document.getElementById('sortToggle').textContent = 'сначала новые';
+  closePackList();
+
+  // сразу показываем то, что уже знаем локально — не ждём сеть
+  const cached = packs[num];
+  if(cached){
+    positions = cached.positions.map(p=>({...p, photos:[...p.photos]}));
+    posCounter = cached.posCounter;
+    packPhotosArr = [...cached.photos];
+    packCommentValue = cached.comment || '';
+    packAudioClipsArr = [...(cached.audioClips || [])];
+  } else {
+    positions = [];
+    posCounter = 0;
+    packPhotosArr = [];
+    packCommentValue = '';
+    packAudioClipsArr = [];
+  }
+  applyPackCommentToUI();
+  renderPackNotes();
+  await mergePendingIntoCurrentPack();
+  renderPackPhotos();
+  syncingPack = true; // пока не пришёл ответ с сервера — если позиций ещё нет, показываем спиннер, а не "пусто"
+  debugLog(`  id=${myRequestId} render#1 (кэш/пусто): ${positions.length} поз.`);
+  render();
+
+  const applyFresh = async (fresh) => {
+    // Фото, снятые локально в этой сессии, не заменяем "свежими" с сервера — Google Диск
+    // не всегда сразу готов отдавать только что загруженный файл, а показанная нами картинка
+    // и так уже верная и лежит прямо в браузере. Трогаем только текст/количество из fresh.
+    positions = fresh.positions.map(fp => {
+      if(locallyPhotographedPositions.has(currentPackNum + ':' + fp.num)){
+        const existing = positions.find(p => p.num === fp.num);
+        if(existing) return { ...fp, photos: existing.photos };
+      }
+      return fp;
+    });
+    packPhotosArr = locallyPhotographedPacks.has(currentPackNum) ? packPhotosArr : fresh.packPhotos;
+    packCommentValue = fresh.packComment || '';
+    packAudioClipsArr = fresh.packAudioLinks || [];
+    applyPackCommentToUI();
+    renderPackNotes();
+    posCounter = Math.max(0, posCounter, ...positions.map(p=>p.num));
+    await mergePendingIntoCurrentPack();
+    renderPackPhotos();
+    debugLog(`  id=${myRequestId} render#2 (с сервера): ${positions.length} поз.`);
+    render();
+  };
+
+  // потом подтягиваем настоящее состояние из Google, если есть связь
+  let fresh = await syncFromServer(num);
+  debugLog(`  id=${myRequestId} syncFromServer вернул: ${fresh ? fresh.positions.length+' поз.' : 'null (ошибка сети)'}, текущий requestId сейчас=${packRequestId}`);
+  if(myRequestId !== packRequestId){ debugLog(`  id=${myRequestId} УСТАРЕЛ, пропускаю применение`); return; } // за это время уже начался другой, более свежий заход — этот ответ устарел, не применяем
+
+  if(fresh){
+    syncingPack = false;
+    await applyFresh(fresh);
+  } else {
+    // первая попытка не удалась (сеть/Apps Script не ответили вовремя) — раньше на этом всё
+    // молча заканчивалось, и приходилось переключать пачку туда-сюда руками. Пробуем ещё раз сами.
+    await new Promise(r => setTimeout(r, 1500));
+    if(myRequestId !== packRequestId){ debugLog(`  id=${myRequestId} УСТАРЕЛ к моменту повтора, пропускаю`); return; }
+    fresh = await syncFromServer(num);
+    debugLog(`  id=${myRequestId} повторная попытка: ${fresh ? fresh.positions.length+' поз.' : 'снова null'}`);
+    if(myRequestId !== packRequestId){ return; }
+    syncingPack = false;
+    if(fresh){
+      await applyFresh(fresh);
+    } else {
+      render(); // спиннер сменяется на обычное "пока пусто"
+      showToast('Не удалось обновить пачку ' + num + ' — проверь связь и открой её ещё раз');
+    }
+  }
+  packs[num] = { photos:[...packPhotosArr], positions: positions.map(p=>({...p, photos:[...p.photos]})), posCounter: posCounter };
+}
+
+let packListMode = null; // null | 'move' — режим выбора пачки-получателя при переносе позиции
+let moveSourcePosNum = null; // номер переносимой позиции (запоминаем на момент открытия списка)
+
+function openPackListNormal(){
+  packListMode = null;
+  openPackList();
+}
+
+function askMovePosition(){
+  if(editingId === null) return; // у новой, ещё не сохранённой позиции переносить нечего
+  moveSourcePosNum = parseInt(document.getElementById('sheetNum').textContent);
+  packListMode = 'move';
+  openPackList();
+}
+
+async function openPackList(){
+  const container = document.getElementById('packListItems');
+  document.getElementById('packListTitle').textContent = packListMode === 'move' ? 'Перенести в какую пачку?' : 'Все пачки';
+  container.innerHTML = '<div class="loading-hint" style="display:flex;"><span class="spinner"></span><span style="font-weight:600;">загружаю список пачек…</span></div>';
+  document.getElementById('packListBackdrop').classList.add('open');
+  document.getElementById('packListSheet').classList.add('open');
+
+  let counts = {};
+  Object.keys(packs).forEach(k => counts[k] = packs[k].positions.length);
+  try{
+    const res = await fetch(APPS_SCRIPT_URL);
+    const data = await res.json();
+    counts = {};
+    (data.positions || []).forEach(r => {
+      if(r.num === null || r.num === '' || r.num === undefined) return;
+      const key = String(r.pack);
+      counts[key] = (counts[key] || 0) + 1;
+    });
+  } catch(e){
+    // офлайн — остаёмся с тем, что знаем локально
+  }
+  // Не затираем точный счёт с сервера локальным состоянием текущей пачки —
+  // только подстраховываемся на случай ещё не отправленных (pending) позиций,
+  // которых сервер пока не видит. Раньше здесь было безусловное присваивание,
+  // из-за чего пачка "030" по умолчанию (не подгруженная с сервера на старте)
+  // показывала 0 позиций, даже если в Таблице их было три.
+  counts[currentPackNum] = Math.max(counts[currentPackNum] || 0, positions.length);
+
+  container.innerHTML = '';
+  const nums = Object.keys(counts).sort((a,b)=>{
+    const na = parseInt(a), nb = parseInt(b);
+    if(!isNaN(na) && !isNaN(nb)) return na - nb;
+    return a.localeCompare(b);
+  });
+  nums.forEach(num=>{
+    const btn = document.createElement('button');
+    btn.className = 'pack-list-item' + (num===currentPackNum ? ' active' : '');
+    btn.onclick = () => {
+      if(packListMode === 'move'){
+        if(num === currentPackNum){ showToast('Это и есть текущая пачка'); return; }
+        closePackList();
+        askConfirmMove(num);
+      } else {
+        switchToPack(num);
+      }
+    };
+    btn.innerHTML = `<span class="pack-list-num">${num}</span><span class="pack-list-meta">${counts[num]} поз.${num===currentPackNum ? ' · текущая' : ''}</span>`;
+    container.appendChild(btn);
+  });
+}
+function closePackList(){
+  document.getElementById('packListBackdrop').classList.remove('open');
+  document.getElementById('packListSheet').classList.remove('open');
+}
+
+function fileToDataUrl(file){
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onload = ()=>resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// Ссылка, которую отдаёт Google Drive (file.getUrl()) и которая лежит в Таблице —
+// это адрес страницы просмотра, а не самой картинки, поэтому <img src="..."> с ней
+// не отрисовывается (браузер просто не видит там изображение). Для показа внутри
+// приложения нужен отдельный "прямой" адрес именно байтов картинки. Локальные data:-фото
+// (только что снятые, ещё не отправленные на сервер) эта функция не трогает — вернёт как есть.
+// Телефон или нет — по физическому размеру экрана (короткая сторона), не по марке/ОС.
+// screen.width/height — реальные размеры устройства, в отличие от innerWidth не скачут
+// от масштаба страницы или ширины окна на компьютере.
+function isPhoneDevice(){
+  const shortSide = Math.min(window.screen.width, window.screen.height);
+  return shortSide < 600;
+}
+
+// На iPad/компьютере кнопка "фото" не должна принудительно открывать камеру —
+// только обычный выбор файла (в том числе из галереи). На телефонах остаётся как есть.
+function applyCameraRestriction(){
+  if(isPhoneDevice()) return;
+  // Снять атрибут capture недостаточно — на iOS системное окно выбора файла всё равно
+  // предлагает камеру как один из вариантов, просто не открывает её напрямую. Единственный
+  // надёжный способ гарантированно исключить фото с планшета/компьютера — убрать саму
+  // кнопку добавления фото целиком.
+  const packBtn = document.getElementById('addPackPhotoBtn');
+  const sheetBtn = document.getElementById('sheetPhotoAttachBtn');
+  if(packBtn) packBtn.style.display = 'none';
+  if(sheetBtn) sheetBtn.style.display = 'none';
+}
+
+// На iPad/компьютере карточка позиции становится отдельной панелью справа, а не
+// шторкой, закрывающей весь экран снизу — список остаётся виден и кликабелен рядом.
+function applyWideLayout(){
+  if(isPhoneDevice()) return;
+  document.body.classList.add('wide');
+  document.getElementById('sheet').classList.add('wide-panel');
+}
+
+function driveImgUrl(url){
+  if(!url) return url;
+  if(url.startsWith('data:')) return url; // локальное, ещё не загруженное фото — это не ссылка, трогать нечего
+  const m = url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if(!m) return url;
+  return 'https://lh3.googleusercontent.com/d/' + m[1] + '=w1000';
+}
+
+async function addPackPhoto(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  const url = await fileToDataUrl(file);
+  packPhotosArr.push(url);
+  locallyPhotographedPacks.add(currentPackNum);
+  renderPackPhotos();
+  e.target.value = '';
+  sendPackPhotoToServer(currentPackNum, url, packPhotosArr.length);
+}
+function askRemovePackPhoto(url){
+  openConfirm('Удалить это фото?', 'Удалить', true, async () => {
+    const i = packPhotosArr.indexOf(url);
+    if(i>-1) packPhotosArr.splice(i,1);
+    renderPackPhotos();
+    let realUrl = url;
+    if(url.startsWith('data:')){
+      // только что снятое фото: на сервер нужно слать не картинку, а ссылку на файл в Google
+      realUrl = packPhotoServerUrls.get(url) || null;
+      if(!realUrl){
+        // ещё не загрузилось — пометим; как только загрузка закончится, файл уйдёт в «Удалённые фото»
+        deletedPackPhotoData.add(url);
+        try{ // а если оно ждёт в очереди отправки — убираем из очереди, чтобы не загружалось вовсе
+          const items = await dbGetAllPending();
+          for(const it of items){
+            if(it.payload && it.payload.type === 'pack_photo' && it.payload.photo === url) await dbDeletePending(it.id);
+          }
+          await updatePendingBadge();
+        } catch(e){ /* не критично */ }
+        return;
+      }
+      packPhotoServerUrls.delete(url);
+    }
+    sendPackPhotoRemove(currentPackNum, realUrl);
+  });
+}
+
+let packCommentValue = ''; // то, что реально уже отправлено на сервер — сверяемся, чтобы не слать лишний раз
+let packAudioClipsArr = []; // просто список ссылок (или data: для только что записанных) — у пачки нет отдельного "черновика", всё уходит сразу
+
+// Применяет packCommentValue к полю на экране — разворачивает блок, если есть текст,
+// сворачивает обратно, если пусто (например, при переключении на другую пачку).
+let packCommentExpanded = false; // развёрнут ли блок комментария пачки
+
+function applyPackCommentToUI(){
+  document.getElementById('packCommentText').value = packCommentValue;
+  packCommentExpanded = !!packCommentValue; // при переключении пачки — сразу развёрнут, если там уже есть текст
+  updatePackCommentToggleUI();
+}
+
+function updatePackCommentToggleUI(){
+  const btn = document.getElementById('packCommentToggle');
+  const wrap = document.getElementById('packCommentWrap');
+  wrap.style.display = packCommentExpanded ? 'block' : 'none';
+  btn.textContent = packCommentExpanded ? '− свернуть комментарий' : '+ комментарий к пачке';
+}
+
+// Раньше открывался по "+", но свернуть обратно было нечем — эта же самая кнопка
+// теперь работает в обе стороны: открывает и закрывает, просто меняя свою подпись.
+function togglePackComment(){
+  packCommentExpanded = !packCommentExpanded;
+  updatePackCommentToggleUI();
+  if(packCommentExpanded) document.getElementById('packCommentText').focus();
+}
+
+function savePackComment(){
+  const text = document.getElementById('packCommentText').value.trim();
+  if(text === packCommentValue) return; // ничего не изменилось — незачем слать
+  packCommentValue = text;
+  sendToServer({ type:'pack_comment', pack: currentPackNum, comment: text }).then(result => {
+    if(!result.ok) showToast('Комментарий пачки не отправлен: ' + (result.error || 'ошибка'));
+  });
+}
+
+function renderPackNotes(){
+  const container = document.getElementById('packNotesClips');
+  container.innerHTML = '';
+  packAudioClipsArr.forEach((url, idx) => {
+    const card = document.createElement('div');
+    card.className = 'note-clip';
+    const isLocal = url.startsWith('data:');
+    const player = document.createElement(isLocal ? 'audio' : 'a');
+    if(isLocal){
+      player.controls = true;
+      player.src = url;
+    } else {
+      player.className = 'note-clip-link';
+      player.href = url;
+      player.target = '_blank';
+      player.rel = 'noopener';
+      player.textContent = '▶ заметка ' + (idx + 1);
+    }
+    card.appendChild(player);
+    container.appendChild(card);
+  });
+}
+
+// Тот же принцип записи, что и toggleMic у позиции, только цели свои: 'comment'
+// (диктовка комментария пачки, распознаётся в текст) и 'note' (звуковая заметка
+// пачки — уходит на сервер сразу, у пачки нет отдельной кнопки "Сохранить").
+async function togglePackMic(target){
+  const btn = target === 'comment' ? document.getElementById('packCommentMicBtn') : document.getElementById('packNoteAddBtn');
+  if(btn.classList.contains('processing')) return;
+
+  if(recording){
+    if(recordingTarget !== 'pack-' + target) return;
+    if(mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    return;
+  }
+
+  let stream;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch(e){
+    showToast('Нет доступа к микрофону: ' + e.message);
+    return;
+  }
+  micStream = stream;
+
+  const preferredType = MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+  audioChunks = [];
+  try{
+    mediaRecorder = preferredType ? new MediaRecorder(stream, { mimeType: preferredType }) : new MediaRecorder(stream);
+  } catch(e){
+    showToast('Запись голоса не поддерживается этим браузером: ' + e.message);
+    stream.getTracks().forEach(t=>t.stop());
+    micStream = null;
+    return;
+  }
+
+  mediaRecorder.ondataavailable = (e)=>{ if(e.data.size>0) audioChunks.push(e.data); };
+
+  mediaRecorder.onstop = async ()=>{
+    if(micStream){ micStream.getTracks().forEach(t=>t.stop()); micStream = null; }
+    recording = false;
+    recordingTarget = null;
+    btn.classList.remove('recording');
+
+    if(!audioChunks.length) return;
+    if(speechFrames < 10){
+      showToast('Ничего не расслышал — тишина, попробуй ещё раз');
+      return;
+    }
+
+    const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+    const dataUrl = await fileToDataUrl(blob);
+
+    if(target === 'note'){
+      btn.classList.add('processing');
+      const result = await sendToServer({ type:'pack_audio_note', pack: currentPackNum, audio: dataUrl });
+      btn.classList.remove('processing');
+      if(result.ok){
+        packAudioClipsArr.push((result.data && result.data.url) ? result.data.url : dataUrl);
+        renderPackNotes();
+        showToast('Заметка добавлена');
+      } else {
+        showToast('Не удалось отправить заметку: ' + (result.error || 'ошибка'));
+      }
+      return;
+    }
+
+    btn.classList.add('processing');
+    const result = await sendToServer({ type:'transcribe', audio: dataUrl });
+    btn.classList.remove('processing');
+    if(result.ok && result.data && typeof result.data.text === 'string'){
+      const recognized = result.data.text.trim();
+      if(recognized){
+        const ta = document.getElementById('packCommentText');
+        ta.value = ta.value.trim() ? (ta.value.trim() + ', ' + recognized) : recognized;
+        savePackComment();
+      } else {
+        showToast('Распознавание вернуло пустой текст');
+      }
+    } else {
+      showToast('Не удалось распознать: ' + (result.error || 'ошибка'));
+    }
+  };
+
+  mediaRecorder.start();
+  recording = true;
+  recordingTarget = 'pack-' + target;
+  speechFrames = 0;
+  btn.classList.add('recording');
+  startWave(stream, false); // у пачки нет своего холста для волны, только счётчик громкости
+}
+
+function renderPackPhotos(){
+  const container = document.getElementById('packPhotos');
+  container.querySelectorAll('.thumb-wrap').forEach(el=>el.remove());
+  [...packPhotosArr].reverse().forEach((url)=>{
+    const wrap = document.createElement('div');
+    wrap.className = 'thumb-wrap';
+    const img = document.createElement('img');
+    img.className='thumb'; img.src=driveImgUrl(url); img.onclick=()=>openLightbox(url);
+    const del = document.createElement('button');
+    del.className='thumb-del'; del.textContent='×';
+    del.onclick=(ev)=>{ ev.stopPropagation(); askRemovePackPhoto(url); };
+    wrap.appendChild(img); wrap.appendChild(del);
+    container.appendChild(wrap); // кнопка камеры зашита первой в разметке и никогда не двигается — новые фото просто дописываются после неё
+  });
+}
+
+function openSheetNew(){
+  const sheetEl = document.getElementById('sheet');
+  if(sheetEl.classList.contains('open')){
+    autoSaveIfSheetOpen();
+  }
+  editingId = null;
+  sheetOriginalSnapshot = null;
+  saveViewState(null);
+  posCounter += 1;
+  document.getElementById('sheetNum').textContent = posCounter;
+  document.getElementById('sheetTitleText').textContent = 'Новая позиция';
+  document.getElementById('posText').value = '';
+  document.getElementById('qtyInput').value = 1;
+  document.getElementById('saveBtn').textContent = 'Закрыть позицию';
+  document.getElementById('secondaryActionsRow').style.display = 'none'; // у новой, ещё не сохранённой позиции — некуда переносить и нечего удалять
+  sheetPhotos = [];
+  sheetAudioClips = [];
+  sheetComment = '';
+  document.getElementById('commentText').value = '';
+  switchFieldTab('name');
+  renderSheetPhotos();
+  renderSheetNotes();
+  document.getElementById('qrBlock').style.display = 'none'; // у новой, ещё не сохранённой позиции стабильного номера для ссылки нет
+  hideSuggestions();
+  showSheet();
+  render();
+}
+
+function openSheetEdit(id){
+  const p = positions.find(x=>x.id===id);
+  if(!p) return;
+  const sheetEl = document.getElementById('sheet');
+  if(sheetEl.classList.contains('open') && editingId !== id){
+    autoSaveIfSheetOpen(); // переключаемся на другую позицию, не закрывая карточку явно — сохраняем прежнюю тихо
+  }
+  editingId = id;
+  saveViewState(p.num);
+  document.getElementById('sheetNum').textContent = p.num;
+  document.getElementById('sheetTitleText').textContent = 'Позиция №' + p.num;
+  document.getElementById('posText').value = p.text || '';
+  document.getElementById('qtyInput').value = p.qty || 1;
+  document.getElementById('saveBtn').textContent = 'Сохранить';
+  document.getElementById('secondaryActionsRow').style.display = 'flex';
+  sheetPhotos = [...p.photos];
+  // Комментарий и звуковые клипы, пришедшие с сервера — уже сохранённые данные, не
+  // черновик. Их изначальную роль (диктовка названия/комментария или заметка) мы не
+  // храним отдельно — для отображения после переоткрытия карточки все они одинаково
+  // считаются заметками, доступными для прослушивания.
+  sheetComment = p.comment || '';
+  sheetAudioClips = (p.audioLinks || []).map(url => ({ url: url, role: 'note' }));
+  document.getElementById('commentText').value = sheetComment;
+  switchFieldTab('name');
+  sheetOriginalSnapshot = {
+    text: p.text || '', qty: p.qty || 1, photos: JSON.stringify(p.photos || []),
+    comment: sheetComment, audioClips: JSON.stringify(sheetAudioClips)
+  };
+  renderSheetPhotos();
+  renderSheetNotes();
+  updateQrBlock(p.num);
+  hideSuggestions();
+  showSheet();
+  render();
+}
+
+// QR-код нужен только на планшете/компьютере — сценарий "открыл позицию на iPad, отсканировал с iPhone".
+// На самом телефоне сканировать нечего, поэтому там блок всегда скрыт.
+// QR-код на саму пачку (без позиции) — сценарий "на iPad открыта пачка целиком,
+// нужно быстро продолжить фотографировать её общие фото уже с iPhone".
+function updatePackQrBlock(){
+  const block = document.getElementById('packQrBlock');
+  if(!block) return;
+  if(isPhoneDevice()){
+    block.style.display = 'none';
+    return;
+  }
+  const base = window.location.origin + window.location.pathname;
+  const target = base + '?p=' + encodeURIComponent(currentPackNum);
+  document.getElementById('packQrImg').src = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&ecc=L&data=' + encodeURIComponent(target);
+  block.style.display = 'flex';
+}
+
+function updateQrBlock(posNum){
+  const block = document.getElementById('qrBlock');
+  if(isPhoneDevice()){
+    block.style.display = 'none';
+    return;
+  }
+  // Короткие параметры (p, n) вместо "пачка"/"позиция" — кириллица в ссылке распухает
+  // в процентную кодировку (каждая буква → несколько символов вида %D0%BF), из-за чего
+  // ссылка становится намного длиннее, чем нужно, и QR-код вынужден рисовать мелкое зерно,
+  // чтобы вместить лишние символы. Короткая ссылка — код с крупными, редкими ячейками.
+  const base = window.location.origin + window.location.pathname;
+  const target = base + '?p=' + encodeURIComponent(currentPackNum) + '&n=' + encodeURIComponent(posNum);
+  document.getElementById('qrImg').src = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&ecc=L&data=' + encodeURIComponent(target);
+  block.style.display = 'flex';
+}
+
+function showSheet(){
+  savingPosition = true; // пока карточка открыта (фото, заполнение, отправка) — фоновая синхронизация не лезет
+  document.getElementById('backdrop').classList.add('open');
+  document.getElementById('sheet').classList.add('open');
+}
+// Тап куда угодно внутри открытой карточки, кроме самого поля названия — убирает курсор
+// и клавиатуру из этого поля. Раньше поле держало фокус (и оранжевую рамку) до бесконечности,
+// пока не тапнешь конкретно в другое поле ввода.
+function blurTextareaIfTappedOutside(event){
+  const ta = document.getElementById(activeFieldTab === 'comment' ? 'commentText' : 'posText');
+  if(document.activeElement === ta && event.target !== ta){
+    ta.blur();
+  }
+}
+
+function closeSheet(){
+  if(editingId===null){ posCounter -= 1; } // creating cancelled — number not consumed
+  saveViewState(null);
+  savingPosition = false; // отмена без сохранения — фоновой синхронизации больше нечего ждать
+  document.getElementById('backdrop').classList.remove('open');
+  document.getElementById('sheet').classList.remove('open');
+  stopMicVisual();
+  render();
+}
+
+function changeQty(delta){
+  const inp = document.getElementById('qtyInput');
+  let v = parseInt(inp.value) || 1;
+  v = Math.max(1, v + delta);
+  inp.value = v;
+}
+
+// Рисует "эквалайзер" (частотные столбики) по реальному звуку с микрофона, пока идёт запись —
+// не сырая форма сигнала (она у голоса рваная и нервно дёргается), а сглаженная громкость по полосам частот.
+function startWave(stream, withCanvas){
+  try{
+    waveAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = waveAudioCtx.createMediaStreamSource(stream);
+    waveAnalyser = waveAudioCtx.createAnalyser();
+    waveAnalyser.fftSize = 256;
+    waveAnalyser.smoothingTimeConstant = 0.6;
+    source.connect(waveAnalyser);
+
+    let canvas, ctx, barColor, barWidth, gap, slot, capacity, history;
+    if(withCanvas){
+      canvas = document.getElementById('micWave');
+      canvas.style.display = 'block';
+      ctx = canvas.getContext('2d');
+      barColor = getComputedStyle(document.documentElement).getPropertyValue('--ink-soft').trim() || '#5B5850';
+      barWidth = 1.5;
+      gap = 2.2;
+      slot = barWidth + gap;
+      capacity = Math.ceil(canvas.width / slot);
+      history = new Array(capacity).fill(0); // копим последние замеры громкости — это и есть "лента"
+    }
+    const freqData = new Uint8Array(waveAnalyser.frequencyBinCount);
+    let frameCount = 0;
+
+    const draw = () => {
+      waveAnimFrame = requestAnimationFrame(draw);
+      waveAnalyser.getByteFrequencyData(freqData);
+      // один "текущий" уровень громкости — среднее по нижним (голосовым) частотам
+      const usable = Math.floor(freqData.length * 0.5);
+      let sum = 0;
+      for(let i=0; i<usable; i++) sum += freqData[i];
+      const rawLevel = usable ? (sum / usable) / 255 : 0; // 0..1
+
+      // Отдельный, более строгий порог именно для решения "отправлять ли на распознавание".
+      // Единичный громкий кадр (щелчок, вдох, шорох по микрофону) не считается — нужно, чтобы
+      // звук держался ощутимое число кадров подряд-ish, это гораздо больше похоже на речь.
+      // Считаем ВСЕГДА, независимо от того, рисуем ли волну — иначе на полях без своего
+      // холста (комментарий, звуковые заметки) любая запись считалась бы "тишиной".
+      const speechThreshold = 0.16;
+      if(rawLevel > speechThreshold) speechFrames++;
+
+      if(!withCanvas) return; // только счётчик громкости, без отрисовки — у этого поля нет своего холста
+
+      // Ниже этого порога — фоновый шум/тишина между словами, сводим в точку. Выше порога
+      // НЕ растягиваем на всю высоту (раньше это стирало промежуточные значения и превращало
+      // всё в "или точка, или максимум") — просто вычитаем порог, сохраняя естественный разброс громкости.
+      const noiseFloor = 0.07;
+      let level = 0;
+      if(rawLevel > noiseFloor){
+        level = Math.min(1, rawLevel - noiseFloor);
+      }
+
+      frameCount++;
+      if(frameCount % 2 === 0){ // сдвигаем ленту раз в два кадра — вдвое медленнее, чем раньше (каждый кадр)
+        history.push(level);
+        history.shift(); // старый замер уходит слева, новый добавляется справа — отсюда эффект бегущей ленты
+      }
+
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = barColor;
+      let x = 0;
+      for(let i=0; i<history.length; i++){
+        const barH = Math.max(2, history[i] * h);
+        const y = (h - barH) / 2;
+        ctx.fillRect(x, y, barWidth, barH);
+        x += slot;
+      }
+    };
+    draw();
+  } catch(e){
+    // волну показать не получилось (браузер не поддерживает Web Audio API) — запись всё равно продолжает работать
+  }
+}
+function stopWave(){
+  if(waveAnimFrame){ cancelAnimationFrame(waveAnimFrame); waveAnimFrame = null; }
+  if(waveAudioCtx){ waveAudioCtx.close().catch(()=>{}); waveAudioCtx = null; }
+  waveAnalyser = null;
+  const canvas = document.getElementById('micWave');
+  if(canvas){
+    canvas.style.display = 'none';
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
+async function toggleMic(target){
+  target = target || 'name';
+  const btn = (target === 'name' || target === 'comment') ? document.getElementById('micBtn')
+            : document.getElementById('noteAddBtn');
+
+  if(btn.classList.contains('processing')) return; // идёт распознавание — игнорируем тап
+
+  if(recording){
+    if(recordingTarget !== target) return; // запись уже идёт для другой цели — эту кнопку пока игнорируем
+    // второй тап — заканчиваем запись, дальше всё происходит в mediaRecorder.onstop
+    if(mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    return;
+  }
+
+  let stream;
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch(e){
+    showToast('Нет доступа к микрофону: ' + e.message);
+    return;
+  }
+  micStream = stream;
+
+  const preferredType = MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4'
+                       : MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm'
+                       : '';
+  audioChunks = [];
+  try{
+    mediaRecorder = preferredType ? new MediaRecorder(stream, { mimeType: preferredType }) : new MediaRecorder(stream);
+  } catch(e){
+    showToast('Запись голоса не поддерживается этим браузером: ' + e.message);
+    stream.getTracks().forEach(t=>t.stop());
+    micStream = null;
+    return;
+  }
+
+  mediaRecorder.ondataavailable = (e)=>{ if(e.data.size>0) audioChunks.push(e.data); };
+
+  mediaRecorder.onstop = async ()=>{
+    stopWave();
+    if(micStream){ micStream.getTracks().forEach(t=>t.stop()); micStream = null; }
+    recording = false;
+    recordingTarget = null;
+    btn.classList.remove('recording');
+
+    if(!audioChunks.length){
+      return;
+    }
+    // ~10 кадров при 60 кадрах/сек — это примерно треть секунды уверенно громкого звука.
+    // Единичный щелчок/вдох столько не наберёт, а короткое слово — вполне может.
+    if(speechFrames < 10){
+      showToast('Ничего не расслышал — тишина, попробуй ещё раз');
+      return;
+    }
+
+    const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+    const dataUrl = await fileToDataUrl(blob);
+
+    if(target === 'note'){
+      // Звуковая заметка — просто копится клипом, без распознавания на клиенте вообще.
+      // Текст для поиска появится позже, но только на сервере, в отдельном листе —
+      // в самом приложении заметка так и остаётся только звуком, ничего не загромождает.
+      sheetAudioClips.push({ url: dataUrl, role: 'note' });
+      renderSheetNotes();
+      showToast('Заметка добавлена');
+      return;
+    }
+
+    // 'name' или 'comment' — запись сохраняется как диктовка и распознаётся сразу же,
+    // текст уходит в соответствующее поле. Сама запись тоже сохранится в Таблицу.
+    sheetAudioClips.push({ url: dataUrl, role: 'dictation' });
+    btn.classList.add('processing');
+
+    const result = await sendToServer({ type:'transcribe', audio: dataUrl });
+
+    btn.classList.remove('processing');
+
+    if(result.ok && result.data && typeof result.data.text === 'string'){
+      const recognized = result.data.text.trim();
+      if(recognized){
+        const fieldId = target === 'name' ? 'posText' : 'commentText';
+        const ta = document.getElementById(fieldId);
+        ta.value = ta.value.trim() ? (ta.value.trim() + ', ' + recognized) : recognized;
+        if(target === 'name') onPosTextInput();
+      } else {
+        showToast('Распознавание вернуло пустой текст');
+      }
+    } else {
+      showToast('Не удалось распознать: ' + (result.error || 'ошибка'));
+    }
+  };
+
+  mediaRecorder.start();
+  recording = true;
+  recordingTarget = target;
+  speechFrames = 0;
+  btn.classList.add('recording');
+  startWave(stream, target === 'name'); // волна рисуется только у поля названия — у остальных нет своего холста
+}
+
+function stopMicVisual(){
+  // используется при закрытии карточки позиции — отменяет запись/распознавание без сохранения текста
+  stopWave();
+  if(mediaRecorder && mediaRecorder.state === 'recording'){
+    mediaRecorder.onstop = null;
+    mediaRecorder.stop();
+  }
+  if(micStream){ micStream.getTracks().forEach(t=>t.stop()); micStream = null; }
+  recording = false;
+  recordingTarget = null;
+  ['micBtn','noteAddBtn'].forEach(id=>{
+    const btn = document.getElementById(id);
+    if(btn){ btn.classList.remove('recording'); btn.classList.remove('processing'); }
+  });
+}
+
+async function addSheetPhoto(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  const url = await fileToDataUrl(file);
+  sheetPhotos.push(url);
+  renderSheetPhotos();
+  e.target.value = '';
+}
+function askRemoveSheetPhoto(idx, ev){
+  if(ev) ev.stopPropagation();
+  openConfirm('Удалить это фото?', 'Удалить', true, () => { sheetPhotos.splice(idx,1); renderSheetPhotos(); });
+}
+function removeSheetPhoto(idx){
+  sheetPhotos.splice(idx,1);
+  renderSheetPhotos();
+}
+function renderSheetPhotos(){
+  const row = document.getElementById('sheetPhotoRow');
+  row.querySelectorAll('.thumb-wrap').forEach(el=>el.remove());
+  sheetPhotos.forEach((url,idx)=>{
+    const wrap = document.createElement('div');
+    wrap.className = 'thumb-wrap';
+    wrap.innerHTML = `<img class="sheet-photo-thumb" src="${driveImgUrl(url)}" onclick="openLightbox('${url}')"><button class="thumb-del" onclick="askRemoveSheetPhoto(${idx}, event)">×</button>`;
+    row.appendChild(wrap); // кнопка камеры зашита первой в разметке и никогда не двигается
+  });
+}
+
+// Комментарий свёрнут по умолчанию (пустой) — тап по "+ комментарий" разворачивает
+// компактное поле. Если комментарий уже есть — карточка при открытии сама начинает
+// в развёрнутом виде (см. openSheetEdit), сворачивать уже ненужно.
+// Переключение между вкладками "Название" и "Комментарий" в карточке позиции — общее
+// поле ввода показывает то одно текстовое поле, то другое, микрофон общий (пишет в
+// activeFieldTab), заметки видны только на вкладке "Комментарий".
+function switchFieldTab(tab){
+  activeFieldTab = tab;
+  document.getElementById('tabNameBtn').classList.toggle('active', tab === 'name');
+  document.getElementById('tabCommentBtn').classList.toggle('active', tab === 'comment');
+  document.getElementById('posText').style.display = tab === 'name' ? 'block' : 'none';
+  document.getElementById('commentText').style.display = tab === 'comment' ? 'block' : 'none';
+  document.getElementById('sheetNotesSection').style.display = tab === 'comment' ? 'block' : 'none';
+  if(tab === 'comment') hideSuggestions(); // подсказки — только для названия
+}
+
+function renderSheetNotes(){
+  const container = document.getElementById('sheetNotesClips');
+  container.innerHTML = '';
+  sheetAudioClips.forEach((clip, idx) => {
+    if(clip.role !== 'note') return; // тут показываем только звуковые заметки, не диктовки названия/комментария
+    const card = document.createElement('div');
+    card.className = 'note-clip';
+    const isLocal = clip.url.startsWith('data:');
+    // Google с 2024 года блокирует встраивание файлов с Диска в плеер на чужих сайтах —
+    // играть на месте может только свежая, ещё не отправленная запись (это локальный
+    // файл в браузере). Уже сохранённую — только открыть отдельно, плеер для нёе
+    // технически не может работать никогда, при любом виде ссылки.
+    const player = document.createElement(isLocal ? 'audio' : 'a');
+    if(isLocal){
+      player.controls = true;
+      player.src = clip.url;
+    } else {
+      player.className = 'note-clip-link';
+      player.href = clip.url;
+      player.target = '_blank';
+      player.rel = 'noopener';
+      player.textContent = '▶ заметка ' + (idx + 1);
+    }
+    card.appendChild(player);
+    const del = document.createElement('button');
+    del.className = 'thumb-del';
+    del.textContent = '×';
+    del.onclick = (ev) => { ev.stopPropagation(); askRemoveSheetAudioClip(idx); };
+    card.appendChild(del);
+    container.appendChild(card);
+  });
+}
+
+function askRemoveSheetAudioClip(idx){
+  openConfirm('Удалить эту заметку?', 'Удалить', true, () => { sheetAudioClips.splice(idx, 1); renderSheetNotes(); });
+}
+
+// Записывает то, что сейчас в полях карточки, в общий список positions[] и возвращает
+// сохранённый объект — используется и кнопкой "Сохранить", и автосохранением при
+// переключении на другую позицию/пачку без явного нажатия "Сохранить" (актуально
+// для широкой раскладки iPad, где карточка не перекрывает список, и можно тапнуть
+// в другое место, пока в карточке остались непросмотренные изменения).
+// Возвращает null, если сохранять нечего — пустой, ещё не тронутый черновик новой позиции.
+function persistCurrentSheetData(){
+  const text = document.getElementById('posText').value.trim();
+  const qty = Math.max(1, parseInt(document.getElementById('qtyInput').value) || 1);
+  const num = parseInt(document.getElementById('sheetNum').textContent);
+  const comment = document.getElementById('commentText').value.trim();
+  if(editingId === null && !text && !sheetPhotos.length) return null;
+
+  // Ничего реально не поменялось с момента открытия — сравниваем с тем, что было
+  // загружено в карточку изначально. Раньше при переключении между позициями без
+  // единой правки всё равно уходил настоящий запрос на сервер — отсюда лишнее
+  // дёргание списка и тост "Сохранено в Google" на пустом месте.
+  if(editingId !== null && sheetOriginalSnapshot){
+    const unchanged = text === sheetOriginalSnapshot.text &&
+      qty === sheetOriginalSnapshot.qty &&
+      comment === sheetOriginalSnapshot.comment &&
+      JSON.stringify(sheetPhotos) === sheetOriginalSnapshot.photos &&
+      JSON.stringify(sheetAudioClips) === sheetOriginalSnapshot.audioClips;
+    if(unchanged) return null;
+  }
+
+  if(sheetPhotos.some(url => url.startsWith('data:'))){
+    locallyPhotographedPositions.add(currentPackNum + ':' + num);
+  }
+  const audioUrls = sheetAudioClips.map(c => c.url); // то самое поле, которое читает openSheetEdit при повторном открытии
+  let savedObj;
+  if(editingId===null){
+    savedObj = { id: nextId++, num: num, text: text || null, qty: qty, photos:[...sheetPhotos], comment: comment || null, audioClips:[...sheetAudioClips], audioLinks: audioUrls };
+    positions.push(savedObj);
+  } else {
+    // По видимому номеру позиции, а не по служебному id — id пересоздаётся заново при
+    // каждой синхронизации с сервером (даже фоновой), и если она случилась, пока карточка
+    // была открыта, старый id уже никого не находит, и сохранение молча проваливается.
+    // Номер позиции ("Позиция №1") — единственное, что в любом случае остаётся неизменным.
+    const p = positions.find(x=>x.num===num);
+    if(p){ p.text = text || null; p.qty = qty; p.photos = [...sheetPhotos]; p.comment = comment || null; p.audioClips = [...sheetAudioClips]; p.audioLinks = audioUrls; savedObj = p; }
+  }
+  return savedObj;
+}
+
+// Если карточка сейчас открыта — тихо сохраняет её содержимое, не трогая саму видимость
+// панели (её дальше либо закроют, либо тут же заполнят новыми данными другой позиции).
+function autoSaveIfSheetOpen(){
+  const sheetEl = document.getElementById('sheet');
+  if(!sheetEl || !sheetEl.classList.contains('open')) return;
+  const savedObj = persistCurrentSheetData();
+  if(savedObj){
+    render();
+    sendPositionToServer(currentPackNum, savedObj);
+  }
+}
+
+function saveSheet(){
+  const savedObj = persistCurrentSheetData();
+  document.getElementById('backdrop').classList.remove('open');
+  document.getElementById('sheet').classList.remove('open');
+  hideSuggestions();
+  stopMicVisual();
+  render();
+  if(savedObj) sendPositionToServer(currentPackNum, savedObj);
+}
+
+let pendingDeleteId = null;
+let pendingConfirmAction = null; // общее окно подтверждения — что именно выполнить по нажатию "Удалить"
+
+// Общее окно подтверждения — text вопрос, label подпись на кнопке, danger — красная
+// (для разрушительных действий) или нейтральная (для остальных, вроде переноса).
+function openConfirm(text, label, danger, action){
+  document.getElementById('confirmText').innerHTML = text; // innerHTML, а не textContent — нужно для <br> в двухстрочных вопросах; весь передаваемый текст статический или собран из номеров, не из пользовательского ввода
+  const btn = document.getElementById('confirmActionBtn');
+  btn.textContent = label;
+  btn.className = danger ? 'btn-danger' : 'btn-primary-confirm';
+  pendingConfirmAction = action;
+  document.getElementById('confirmOverlay').classList.add('open');
+}
+
+function runConfirmedAction(){
+  document.getElementById('confirmOverlay').classList.remove('open');
+  const action = pendingConfirmAction;
+  pendingConfirmAction = null;
+  if(action) action();
+}
+let pendingDeleteNum = null; // номер позиции — на случай удаления из открытой карточки, id к этому моменту может быть неактуален
+let pendingDeleteFromSheet = false;
+
+function askDeletePosition(id, ev){
+  if(ev) ev.stopPropagation();
+  pendingDeleteId = id;
+  pendingDeleteFromSheet = false;
+  openConfirm('Удалить эту позицию?', 'Удалить', true, confirmDelete);
+}
+function askDeleteFromSheet(){
+  pendingDeleteId = editingId;
+  pendingDeleteNum = parseInt(document.getElementById('sheetNum').textContent);
+  pendingDeleteFromSheet = true;
+  openConfirm('Удалить эту позицию?', 'Удалить', true, confirmDelete);
+}
+function closeConfirm(){
+  document.getElementById('confirmOverlay').classList.remove('open');
+  pendingDeleteId = null;
+}
+function confirmDelete(){
+  const id = pendingDeleteId;
+  const num = pendingDeleteNum;
+  const fromSheet = pendingDeleteFromSheet;
+  document.getElementById('confirmOverlay').classList.remove('open');
+  pendingDeleteId = null;
+  pendingDeleteNum = null;
+  if(id==null) return;
+
+  // Запоминаем номер удаляемой позиции ДО того, как уберём её из массива — он
+  // нужен, чтобы сообщить об удалении серверу (раньше такого запроса не было
+  // вообще — позиция пропадала только локально в браузере и возвращалась обратно
+  // при следующей синхронизации, потому что в Таблице строка оставалась на месте).
+  const target = fromSheet ? positions.find(x=>x.num===num) : positions.find(x=>x.id===id);
+
+  positions = fromSheet ? positions.filter(x=>x.num!==num) : positions.filter(x=>x.id!==id);
+  if(fromSheet){
+    saveViewState(null);
+    savingPosition = false;
+    document.getElementById('backdrop').classList.remove('open');
+    document.getElementById('sheet').classList.remove('open');
+  }
+  render();
+
+  if(target){
+    const payload = { type:'delete_position', pack: currentPackNum, posNum: target.num };
+    sendToServer(payload).then(result => {
+      if(!result.ok){
+        logErrorToServer(currentPackNum, target.num, 'удаление позиции', result.error);
+        queuePending(payload); // не прошло сейчас — та же надёжная очередь, что и для сохранений, попробует снова сама
+      }
+    });
+  }
+}
+
+function openLightbox(url, ev){
+  if(ev) ev.stopPropagation();
+  document.getElementById('lightboxImg').src = driveImgUrl(url);
+  document.getElementById('lightbox').classList.add('open');
+}
+function closeLightbox(ev){
+  if(ev) ev.stopPropagation();
+  document.getElementById('lightbox').classList.remove('open');
+}
+
+function render(){
+  try{
+    const stack = (new Error()).stack || '';
+    const caller = stack.split('\n')[2] ? stack.split('\n')[2].trim().slice(0,60) : '?';
+    debugLog(`render() вызван: пачка=${currentPackNum}, positions.length=${positions.length}, из: ${caller}`);
+  }catch(e){}
+  const list = document.getElementById('positions');
+  const hint = document.getElementById('emptyHint');
+  const loadingHint = document.getElementById('loadingHint');
+  document.getElementById('posCount').textContent = positions.length;
+  list.querySelectorAll('.position-card').forEach(el=>el.remove());
+  if(positions.length){
+    hint.style.display = 'none';
+    loadingHint.style.display = 'none';
+  } else if(syncingPack){
+    hint.style.display = 'none';
+    loadingHint.style.display = 'flex';
+  } else {
+    hint.style.display = 'block';
+    loadingHint.style.display = 'none';
+  }
+  const sheetIsOpen = document.getElementById('sheet').classList.contains('open');
+  const activeNum = sheetIsOpen ? parseInt(document.getElementById('sheetNum').textContent) : null;
+  positions.slice().sort((a,b)=> sortAscending ? a.num-b.num : b.num-a.num).forEach(p=>{
+    try{
+      const card = document.createElement('div');
+      card.className = 'position-card' + (activeNum !== null && p.num === activeNum ? ' active' : '');
+      card.onclick = ()=>openSheetEdit(p.id);
+      const maxShown = 3;
+      const photosArr = Array.isArray(p.photos) ? p.photos : [];
+      const shown = photosArr.slice(0,maxShown).map(url=>`<img src="${driveImgUrl(url)}" onclick="openLightbox('${url}', event)">`).join('');
+      const more = photosArr.length > maxShown ? `<div class="more">+${photosArr.length - maxShown}</div>` : '';
+      card.innerHTML = `
+        <div class="pos-num">${p.num}</div>
+        <div class="pos-body">
+          <div class="pos-text ${p.text?'':'placeholder'}">${p.pending ? '<span title="ещё не отправлено в Google">⏳ </span>' : ''}${p.text || 'без описания — см. фото'}</div>
+          ${photosArr.length ? `<div class="pos-thumbs">${shown}${more}</div>` : ''}
+        </div>
+        <div class="qty-badge">×${p.qty || 1}</div>
+        <button class="pos-trash" onclick="askDeletePosition(${p.id}, event)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6h16z"/><path d="M12 10v7"/></svg>
+        </button>
+      `;
+      list.appendChild(card);
+    }catch(e){
+      debugLog(`ОШИБКА при отрисовке позиции id=${p.id} num=${p.num}: ${e.message} — карточка пропущена, остальные продолжают рисоваться`);
+    }
+  });
+}
+
+async function init(){
+  debugLog('init() старт');
+  if(await checkForNewVersion(true)) return; // на сервере лежит более новая версия — страница откроется заново
+  document.getElementById('versionBadge').textContent = 'D33 · ' + APP_VERSION;
+  applyCameraRestriction();
+  applyWideLayout();
+  await updatePendingBadge();
+
+  // Переход по QR-коду ("…/inventory/?p=030&n=5") — приоритетнее обычного
+  // восстановления последнего состояния: если отсканировали QR, значит явно хотели
+  // попасть именно сюда, а не туда, где были в прошлый раз на этом устройстве.
+  const urlParams = new URLSearchParams(window.location.search);
+  const qrPack = urlParams.get('p');
+  const qrPos = urlParams.get('n');
+
+  const saved = loadViewState();
+  const startPack = qrPack ? padPack(qrPack) : ((saved && saved.pack) ? saved.pack : currentPackNum);
+  debugLog(`init(): восстанавливаю состояние — пачка=${startPack}, позиция=${qrPos || (saved && saved.posNum)}`);
+
+  await switchToPack(startPack);
+
+  if(qrPack && qrPos){
+    const p = positions.find(x => x.num === Number(qrPos));
+    if(p) openSheetEdit(p.id);
+  } else if(saved && saved.posNum){
+    const p = positions.find(x => x.num === saved.posNum);
+    if(p) openSheetEdit(p.id);
+  }
+
+  retryPendingSaves();
+  setInterval(backgroundSync, 12000);
+}
+init();
+</script>
+</body>
+</html>
