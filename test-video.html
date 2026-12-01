@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Тест видео">
+<title>Тест видео</title>
+<style>
+  :root{ --bg:#f3f1ea; --ink:#1c1c1c; --card:#fff; --accent:#ff6b1a; --muted:#6b6b6b; --ok:#1c8a3a; --bad:#c0392b; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; padding:calc(16px + env(safe-area-inset-top)) 16px 40px; background:var(--bg); color:var(--ink);
+        font:17px/1.4 -apple-system, system-ui, sans-serif; }
+  h1{ font-size:22px; margin:0 0 4px; }
+  .sub{ color:var(--muted); margin:0 0 16px; font-size:15px; }
+  .card{ background:var(--card); border-radius:14px; padding:14px; margin-bottom:14px; }
+  .card h2{ font-size:17px; margin:0 0 6px; }
+  .card p{ margin:0 0 10px; color:var(--muted); font-size:15px; }
+  label.btn, button.btn{ display:block; width:100%; text-align:center; padding:14px; border-radius:12px; border:0;
+        background:var(--ink); color:#fff; font:600 17px -apple-system, system-ui, sans-serif; cursor:pointer; }
+  label.btn.accent, button.btn.accent{ background:var(--accent); }
+  button.btn[disabled]{ opacity:.35; }
+  input[type=file]{ display:none; }
+  .row{ display:flex; gap:10px; }
+  .row > *{ flex:1; }
+  pre{ white-space:pre-wrap; word-break:break-word; background:#f7f6f1; border-radius:10px; padding:10px; margin:10px 0 0;
+       font:14px/1.45 ui-monospace, Menlo, monospace; min-height:40px; }
+  video{ width:100%; border-radius:10px; margin-top:10px; background:#000; display:none; }
+  .ok{ color:var(--ok); font-weight:600; } .bad{ color:var(--bad); font-weight:600; }
+</style>
+</head>
+<body>
+<h1>Тест видео</h1>
+<p class="sub">Тестовая страница. К приложению и таблице не подключена, ничего никуда не отправляет.</p>
+
+<div class="card">
+  <h2>Тест 1. Снять видео из страницы</h2>
+  <p>Нажми, сними 5–10 секунд, нажми «Готово». Потом открой «Фото» и посмотри, появился ли этот ролик в «Недавних».</p>
+  <label class="btn accent">Снять видео<input id="capture" type="file" accept="video/*" capture></label>
+</div>
+
+<div class="card">
+  <h2>Тест 2. Выбрать видео из «Фото»</h2>
+  <p>Выбери любой ролик, лучше длинный (30–60 секунд). Смотрим, какого размера и формата файл получает страница.</p>
+  <label class="btn">Выбрать видео<input id="pick" type="file" accept="video/*"></label>
+</div>
+
+<div class="card">
+  <h2>Что получила страница</h2>
+  <pre id="info">Пока ничего не выбрано.</pre>
+  <video id="preview" controls playsinline></video>
+</div>
+
+<div class="card">
+  <h2>Тест 3. Копия в памяти приложения</h2>
+  <p>Проверяем, сохранит ли iPhone большое видео в памяти страницы и достанет ли обратно целым. Сначала выбери видео выше.</p>
+  <div class="row">
+    <button class="btn" id="save" disabled>Сохранить копию</button>
+    <button class="btn" id="check" disabled>Проверить копию</button>
+  </div>
+  <button class="btn" id="wipe" style="margin-top:10px;background:#888" disabled>Стереть копию</button>
+  <pre id="storeInfo">Копии нет.</pre>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let current = null;           // последний выбранный файл
+
+function fmtMB(b){ return (b/1048576).toFixed(1) + ' МБ'; }
+function fmtDate(ms){ return ms ? new Date(ms).toLocaleString('ru-RU') : 'нет данных'; }
+
+function showFile(file, source){
+  current = file;
+  const lines = [
+    'Источник: ' + source,
+    'Имя: ' + file.name,
+    'Тип: ' + (file.type || 'не указан'),
+    'Размер: ' + fmtMB(file.size) + ' (' + file.size + ' байт)',
+    'Снят/изменён: ' + fmtDate(file.lastModified),
+  ];
+  $('info').textContent = lines.join('\n');
+  const v = $('preview');
+  if(v.dataset.url) URL.revokeObjectURL(v.dataset.url);
+  const url = URL.createObjectURL(file);
+  v.dataset.url = url; v.src = url; v.style.display = 'block';
+  v.onloadedmetadata = () => {
+    $('info').textContent += '\nДлительность: ' + v.duration.toFixed(1) + ' с' +
+      (v.videoWidth ? '\nКадр: ' + v.videoWidth + '×' + v.videoHeight : '');
+  };
+  v.onerror = () => { $('info').textContent += '\n(предпросмотр не открылся — это не страшно)'; };
+  ['save','check','wipe'].forEach(i => $(i).disabled = false);
+  refreshStore();
+}
+
+function bind(inputId, source){
+  const el = $(inputId);
+  el.addEventListener('change', () => {
+    const f = el.files && el.files[0];
+    if(!f) return;
+    showFile(f, source);
+    el.value = '';
+  });
+}
+bind('capture', 'съёмка из страницы (capture)');
+bind('pick', 'выбор из «Фото»');
+
+// ---- память страницы (IndexedDB) ----
+function openDB(){
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('videoTestDB', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('files');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function dbOp(mode, fn){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('files', mode);
+    const req = fn(tx.objectStore('files'));
+    tx.oncomplete = () => { db.close(); res(req && req.result); };
+    tx.onerror = tx.onabort = () => { db.close(); rej(tx.error || new Error('транзакция прервана')); };
+  });
+}
+async function refreshStore(msg){
+  let text = msg || '';
+  try{
+    const stored = await dbOp('readonly', s => s.get('video'));
+    text += (text ? '\n' : '') + (stored ? 'Копия в памяти: ' + stored.name + ', ' + fmtMB(stored.size) : 'Копии нет.');
+  } catch(e){ text += '\nОшибка чтения: ' + e.message; }
+  try{
+    if(navigator.storage && navigator.storage.estimate){
+      const e = await navigator.storage.estimate();
+      text += '\nКвота страницы: ' + fmtMB(e.quota) + ', занято: ' + fmtMB(e.usage);
+    }
+    if(navigator.storage && navigator.storage.persisted){
+      text += '\nПостоянное хранилище (не стирается само): ' + (await navigator.storage.persisted() ? 'да' : 'нет');
+    }
+  } catch(e){}
+  $('storeInfo').textContent = text;
+}
+
+$('save').addEventListener('click', async () => {
+  if(!current) return;
+  const t0 = Date.now();
+  $('storeInfo').textContent = 'Копирую…';
+  try{
+    // файл с iPhone — «ссылка» на временный файл; читаем его целиком, чтобы копия была настоящей
+    const buf = await current.arrayBuffer();
+    await dbOp('readwrite', s => s.put({ name: current.name, size: buf.byteLength, type: current.type, data: buf }, 'video'));
+    await refreshStore('Сохранено за ' + ((Date.now()-t0)/1000).toFixed(1) + ' с.');
+  } catch(e){
+    $('storeInfo').textContent = 'НЕ получилось сохранить: ' + e.name + ': ' + e.message;
+  }
+});
+
+$('check').addEventListener('click', async () => {
+  const t0 = Date.now();
+  try{
+    const stored = await dbOp('readonly', s => s.get('video'));
+    if(!stored){ $('storeInfo').textContent = 'Копии нет — нечего проверять.'; return; }
+    const ok = stored.data && stored.data.byteLength === stored.size;
+    const blob = new Blob([stored.data], { type: stored.type });
+    const v = $('preview');
+    if(v.dataset.url) URL.revokeObjectURL(v.dataset.url);
+    v.onloadedmetadata = null;
+    const url = URL.createObjectURL(blob); v.dataset.url = url; v.src = url; v.style.display = 'block';
+    await refreshStore((ok ? 'ГОТОВО: копия цела, ' : 'ПРОБЛЕМА: размер не сходится, ') + fmtMB(stored.size) +
+      ', прочитана за ' + ((Date.now()-t0)/1000).toFixed(1) + ' с. Видео выше теперь играет из копии.');
+  } catch(e){
+    $('storeInfo').textContent = 'НЕ получилось прочитать: ' + e.name + ': ' + e.message;
+  }
+});
+
+$('wipe').addEventListener('click', async () => {
+  try{ await dbOp('readwrite', s => s.delete('video')); await refreshStore('Копия стёрта.'); }
+  catch(e){ $('storeInfo').textContent = 'Ошибка: ' + e.message; }
+});
+
+refreshStore();
+</script>
+</body>
+</html>
