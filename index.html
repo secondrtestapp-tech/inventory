@@ -432,7 +432,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v77';
+const APP_VERSION = 'v78';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -634,7 +634,9 @@ function logErrorToServer(pack, posNum, context, errorText){
   } catch(e){ /* игнорируем — логирование не критично */ }
 }
 
+let inflightSends = 0; // сколько отправок на сервер идёт прямо сейчас — пока они идут, перезагружаться нельзя
 async function sendToServer(payload){
+  inflightSends++;
   try{
     const res = await fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify(payload) });
     const data = await res.json();
@@ -642,8 +644,49 @@ async function sendToServer(payload){
     return { ok:false, error: (data && data.error) || 'сервер вернул ошибку' };
   } catch(e){
     return { ok:false, error: 'нет связи (' + e.message + ')' };
+  } finally {
+    inflightSends--;
   }
 }
+
+// Автообновление. Ярлык на экране «Домой» может долго держать старую версию страницы
+// в кэше. Поэтому при запуске и при возврате в приложение сверяем свою версию с той,
+// что реально лежит на сервере (запрос без кэша), и если они разные — открываем
+// страницу заново с новым адресом (?v=…), которого в кэше нет. Ничего не показываем.
+// Перезагружаемся только когда это безопасно: нет открытой карточки, неотправленных
+// данных, идущих отправок и записи голоса — иначе просто попробуем в следующий раз.
+function safeToReload(){
+  const sheetOpen = document.getElementById('sheet').classList.contains('open');
+  const recordingNow = recording || (mediaRecorder && mediaRecorder.state === 'recording');
+  return !sheetOpen && !recordingNow && !savingPosition && inflightSends === 0 && pendingCount === 0;
+}
+async function checkForNewVersion(atStart){
+  try{
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const base = window.location.origin + window.location.pathname;
+    const res = await fetch(base + '?_=' + Date.now(), { cache:'no-store', signal: ctrl.signal });
+    clearTimeout(timer);
+    if(!res.ok) return false;
+    const m = (await res.text()).match(/const APP_VERSION = '([^']+)'/);
+    if(!m || m[1] === APP_VERSION) return false;
+    const serverVersion = m[1];
+    if(!atStart && !safeToReload()) return false;
+    try{ // защита от бесконечной перезагрузки: на одну и ту же версию переходим только один раз
+      if(sessionStorage.getItem('opis_reload_target') === serverVersion) return false;
+      sessionStorage.setItem('opis_reload_target', serverVersion);
+    } catch(e){ /* sessionStorage недоступен — не страшно */ }
+    const u = new URL(window.location.href);
+    u.searchParams.set('v', serverVersion);
+    window.location.replace(u.toString());
+    return true;
+  } catch(e){
+    return false; // нет связи или сервер не ответил — просто работаем как есть
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden) checkForNewVersion(false);
+});
 
 async function retryPendingSaves(){
   const items = await dbGetAllPending();
@@ -2011,6 +2054,7 @@ function render(){
 
 async function init(){
   debugLog('init() старт');
+  if(await checkForNewVersion(true)) return; // на сервере лежит более новая версия — страница откроется заново
   document.getElementById('versionBadge').textContent = APP_VERSION;
   applyCameraRestriction();
   applyWideLayout();
