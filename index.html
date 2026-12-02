@@ -290,10 +290,14 @@
     <button class="add-pack-photo" id="addPackPhotoBtn" onclick="document.getElementById('packPhotoInput').click()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
     </button>
+    <button class="add-pack-photo" id="addPackLibBtn" aria-label="Медиатека" onclick="document.getElementById('packLibInput').click()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+    </button>
     <div class="qr-block" id="packQrBlock" style="display:none; width:56px; height:56px;" title="отсканируй с iPhone, чтобы открыть эту пачку там">
       <img id="packQrImg" src="" alt="QR-код пачки">
     </div>
     <input type="file" id="packPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addPackPhoto(event)">
+    <input type="file" id="packLibInput" accept="image/*" multiple style="display:none" onchange="addPackPhotosFromLibrary(event)">
   </div>
 
   <div class="pack-comment-pad">
@@ -375,10 +379,14 @@
       <button class="photo-attach" id="sheetPhotoAttachBtn" onclick="document.getElementById('posPhotoInput').click()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
       </button>
+      <button class="photo-attach" id="sheetPhotoLibBtn" aria-label="Медиатека" onclick="document.getElementById('posLibInput').click()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+      </button>
       <div class="qr-block" id="qrBlock" style="display:none;" title="отсканируй с iPhone, чтобы открыть эту позицию там">
         <img id="qrImg" src="" alt="QR-код позиции">
       </div>
       <input type="file" id="posPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addSheetPhoto(event)">
+      <input type="file" id="posLibInput" accept="image/*" multiple style="display:none" onchange="addSheetPhotosFromLibrary(event)">
     </div>
 
     <div class="sheet-actions">
@@ -432,7 +440,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v79';
+const APP_VERSION = 'v80';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -1216,8 +1224,12 @@ function applyCameraRestriction(){
   // кнопку добавления фото целиком.
   const packBtn = document.getElementById('addPackPhotoBtn');
   const sheetBtn = document.getElementById('sheetPhotoAttachBtn');
+  const packLib = document.getElementById('addPackLibBtn');
+  const sheetLib = document.getElementById('sheetPhotoLibBtn');
   if(packBtn) packBtn.style.display = 'none';
   if(sheetBtn) sheetBtn.style.display = 'none';
+  if(packLib) packLib.style.display = 'none'; // «Медиатека» подчиняется тому же правилу, что и камера
+  if(sheetLib) sheetLib.style.display = 'none';
 }
 
 // На iPad/компьютере карточка позиции становится отдельной панелью справа, а не
@@ -1245,6 +1257,33 @@ async function addPackPhoto(e){
   renderPackPhotos();
   e.target.value = '';
   sendPackPhotoToServer(currentPackNum, url, packPhotosArr.length);
+}
+// «Медиатека»: за один раз берём не больше LIB_MAX фото. Окно выбора на iPhone число не
+// ограничивает, поэтому лишние отрезаем здесь и говорим об этом.
+const LIB_MAX = 5;
+function takeLibraryFiles(e){
+  const all = Array.from(e.target.files || []);
+  e.target.value = ''; // File-объекты в массиве остаются рабочими
+  if(all.length > LIB_MAX) showToast(`Взял первые ${LIB_MAX} из ${all.length}, остальные добавь ещё раз`);
+  return all.slice(0, LIB_MAX);
+}
+async function addPackPhotosFromLibrary(e){
+  const files = takeLibraryFiles(e);
+  if(!files.length) return;
+  const packNum = currentPackNum;
+  const added = [];
+  for(const file of files){
+    const url = await fileToDataUrl(file);
+    packPhotosArr.push(url);
+    added.push({ url, idx: packPhotosArr.length });
+  }
+  locallyPhotographedPacks.add(packNum);
+  renderPackPhotos();
+  // на сервер строго по одному, друг за другом: скрипт сам выдаёт номера файлов и дописывает
+  // ссылки в ячейку, одновременные запросы перепутали бы номера или потеряли ссылки
+  for(const a of added){
+    await sendPackPhotoToServer(packNum, a.url, a.idx);
+  }
 }
 function askRemovePackPhoto(url){
   openConfirm('Удалить это фото?', 'Удалить', true, async () => {
@@ -1778,6 +1817,13 @@ async function addSheetPhoto(e){
   sheetPhotos.push(url);
   renderSheetPhotos();
   e.target.value = '';
+}
+async function addSheetPhotosFromLibrary(e){
+  const files = takeLibraryFiles(e);
+  for(const file of files){
+    sheetPhotos.push(await fileToDataUrl(file));
+  }
+  renderSheetPhotos();
 }
 function askRemoveSheetPhoto(idx, ev){
   if(ev) ev.stopPropagation();
