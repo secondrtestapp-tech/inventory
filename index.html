@@ -269,15 +269,17 @@
   #authOverlay.open{display:flex;}
   .auth-card{background:#fff; border-radius:16px; padding:22px 20px; width:100%; max-width:360px; text-align:center; box-shadow:0 10px 40px rgba(0,0,0,.25);}
   .auth-title{font-size:20px; font-weight:800; margin-bottom:8px; color:var(--ink);}
-  .auth-text{font-size:14.5px; line-height:1.45; color:var(--ink); margin-bottom:16px; word-break:break-word;}
+  .auth-text{font-size:14.5px; line-height:1.45; color:var(--ink); margin-bottom:16px; word-break:break-word; white-space:pre-line;}
   #authGbtn{display:flex; justify-content:center; min-height:44px; margin-bottom:10px;}
   .auth-card button{width:100%; margin-top:8px; padding:12px; font-size:16px; border-radius:10px;}
   .auth-card button.auth-proj{display:flex; justify-content:space-between; align-items:center; gap:10px; background:#F3EFE6; border:1px solid var(--line); color:var(--ink); font-weight:700; text-align:left;}
   .auth-card button.auth-proj .r{font-size:12px; font-weight:600; color:#8A4A17; white-space:nowrap;}
-  #projectBar{align-items:center; gap:10px; padding:7px 16px; background:#1F3A5F; color:#fff; font-size:15px; font-weight:800;}
-  #projectBar .pb-label{font-size:10.5px; font-weight:700; letter-spacing:.08em; opacity:.7;}
-  #projectBarName{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-  #projectBarHint{font-size:11.5px; font-weight:600; opacity:.75;}
+  .topbar{justify-content:flex-start; gap:10px;}
+  .topbar .scan-btn{padding:8px 10px; white-space:nowrap; font-size:12.5px;}
+  #projectBar{margin-left:auto; margin-top:12px; background:none; border:none; padding:0; font:inherit; color:inherit; align-items:flex-start; flex-direction:column; text-align:right; flex-shrink:0;}
+  #projectBar .pb-label{font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:#B9B6AC; line-height:1.2;}
+  #projectBar .pb-code{font-family:var(--mono); font-size:20px; font-weight:700; line-height:1.15; color:var(--paper);}
+  #projectBarHint{font-size:11px; font-weight:600; color:#8A8780; margin-left:3px;}
   #userChip{position:fixed; bottom:14px; left:12px; background:#fff; color:#333; border:1px solid var(--line); font-size:11px; padding:3px 9px; border-radius:6px; z-index:100; opacity:.9; max-width:60vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:none; padding:7px 11px; font-size:12px; box-shadow:0 1px 4px rgba(0,0,0,.15); font-family:var(--sans);}
   body.role-view .fab,
   body.role-view #addPackPhotoBtn, body.role-view #addPackLibBtn,
@@ -314,9 +316,9 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20v.01"/></svg>
       сканировать другую
     </button>
+    <button id="projectBar" onclick="showAccount()" style="display:none"><span class="pb-label">ПРОЕКТ</span><span class="pb-code"><span id="projectBarName"></span><span id="projectBarHint"></span></span></button>
   </div>
 
-  <div id="projectBar" onclick="showAccount()" style="display:none"><span class="pb-label">ПРОЕКТ</span><span id="projectBarName"></span><span id="projectBarHint"></span></div>
   <button class="pending-badge" id="pendingBadge" onclick="retryPendingSaves()"></button>
 
   <div class="section-label">Фото пачки целиком</div>
@@ -474,7 +476,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v83.1';
+const APP_VERSION = 'v83.2';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -622,8 +624,8 @@ function applyRole(){
   if(bar){
     const pi = auth ? projectInfo() : null;
     bar.style.display = pi ? 'flex' : 'none';
-    document.getElementById('projectBarName').textContent = pi ? pi.name : '';
-    document.getElementById('projectBarHint').textContent = pi && auth.projects.length > 1 ? 'сменить ▾' : '';
+    document.getElementById('projectBarName').textContent = pi ? pi.code : '';
+    document.getElementById('projectBarHint').textContent = pi && auth.projects.length > 1 ? '▾' : '';
   }
 }
 
@@ -658,7 +660,7 @@ function renderGoogleButton(tries){
   google.accounts.id.renderButton(el, { theme:'filled_blue', size:'large', text:'signin_with', locale:'ru', width: Math.min(300, window.innerWidth - 90) });
 }
 function showLogin(text){
-  showAuthOverlay({ title:'Вход', text: text || 'Войди своей почтой Google. Доступ выдаёт владелец.', google:true });
+  showAuthOverlay({ title:'Вход', text: text || 'Войди своей почтой Google.\nДоступ выдаёт владелец.', google:true });
 }
 function showNoAccess(email){
   showAuthOverlay({ title:'Нет доступа', text:'Почты ' + email + ' нет в списке доступа ни одного проекта. Напиши владельцу, чтобы он тебя внёс, или войди другой почтой.', google:true });

@@ -194,7 +194,7 @@ const ROWS = [
     ok(!(await overlayOpen(page)), 'выбор закрылся');
     ok(log.gets.length > 0 && log.gets.every(u => urlProject(u) === 'D33'), 'чтение идёт в выбранный проект D33: ' + JSON.stringify(log.gets.map(urlProject)));
     ok(await page.evaluate(() => localStorage.getItem('opis_project_v1')) === 'D33', 'выбор запомнен');
-    ok(/Optimus Horsens/.test(await page.textContent('#projectBar')), 'крупная метка проекта в шапке');
+    ok(/D33/.test(await page.textContent('.topbar #projectBar')), 'код проекта справа в шапке');
     ok(await page.evaluate(() => document.body.classList.contains('role-view')), 'роль берётся из выбранного проекта (Просмотр)');
     await ctx.close(); }
 
@@ -206,7 +206,7 @@ const ROWS = [
 
   console.log('M3 смена проекта из шапки; запросы несут проект');
   { const { page, log, ctx } = await mk({ auth: { role: 'Оператор' }, projects: TWO, choice: 'тест' });
-    ok(/First Project/.test(await page.textContent('#projectBar')) && /сменить/.test(await page.textContent('#projectBar')), 'метка проекта со словом «сменить»');
+    ok(/тест/.test(await page.textContent('.topbar #projectBar')) && /▾/.test(await page.textContent('#projectBar')), 'код проекта со стрелкой смены');
     await page.evaluate(() => sendToServer({ type: 'position', pack: '001', posNum: 9, qty: 1, text: 'x', comment: '', photos: [], audioClips: [] }));
     ok(log.posts.length === 1 && log.posts[0].project === 'тест', 'запись несёт проект: ' + log.posts[0].project);
     await page.click('#projectBar'); await page.waitForTimeout(200);
