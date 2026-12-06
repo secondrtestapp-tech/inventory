@@ -131,6 +131,7 @@ function makeEnv(scriptPath, opts) {
   vm.createContext(ctx);
   let source = fs.readFileSync(scriptPath, 'utf8');
   if (opts.transform) source = opts.transform(source);
+  else source = source.replace('const AUTH_REQUIRED = true;', 'const AUTH_REQUIRED = false;'); // тесты без входа идут с выключенным переключателем
   vm.runInContext(source, ctx);
   // слой таблицы: вместо настоящих RichText-ячеек храним массивы ссылок
   vm.runInContext(`
