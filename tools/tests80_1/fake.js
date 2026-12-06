@@ -54,7 +54,7 @@ function makeEnv(scriptPath, opts) {
     createFile(blob) {
       if (hooks.onCreateFile) { const h = hooks.onCreateFile; hooks.onCreateFile = null; h(); }
       const id = 'file' + (++state.fileSeq);
-      const file = { id, name: blob.name, desc: '', parents: [this], setSharing() {}, setDescription(d) { this.desc = d; }, getDescription() { return this.desc; },
+      const file = { id, name: blob.name, desc: '', parents: [this], setSharing(a, b) { this.shared = [a, b]; }, getSize() { return 5 * 1048576; }, setDescription(d) { this.desc = d; }, getDescription() { return this.desc; },
         getName() { return this.name; }, setName(n) { this.name = n; }, getUrl() { return 'https://drive.google.com/file/d/' + id + '/view'; },
         getParents() { const a = this.parents.slice(); let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; } };
       this.files.push(file); allFiles[id] = file; return file;
@@ -105,7 +105,13 @@ function makeEnv(scriptPath, opts) {
       base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'),
     },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k === 'OPENAI_API_KEY' ? 'k' : (k in props ? props[k] : null)), setProperty: (k, v) => { props[k] = v; } }) },
-    UrlFetchApp: { fetch: url => {
+    ScriptApp: { getOAuthToken: () => 'oauth-fake' },
+    UrlFetchApp: { fetch: (url, opts) => {
+      if (String(url).indexOf('upload/drive/v3/files') !== -1) {
+        (state.uploadStarts = state.uploadStarts || []).push({ url, opts });
+        const code = state.uploadCode || 200;
+        return { getResponseCode: () => code, getAllHeaders: () => (code === 200 ? { Location: 'https://upload.fake/sess' + (++state.uid) } : {}), getContentText: () => (code === 200 ? '' : '{"error":"x"}') };
+      }
       if (String(url).indexOf('oauth2.googleapis.com/tokeninfo') !== -1) {
         state.tokenCalls++;
         const tok = decodeURIComponent(String(url).split('id_token=')[1]);

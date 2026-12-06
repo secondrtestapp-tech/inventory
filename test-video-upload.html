@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Тест загрузки видео</title>
+<style>
+  :root{ --bg:#f3f1ea; --ink:#1c1c1c; --card:#fff; --accent:#ff6b1a; --muted:#6b6b6b; --ok:#1c8a3a; --bad:#c0392b; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; padding:calc(16px + env(safe-area-inset-top)) 16px 40px; background:var(--bg); color:var(--ink);
+        font:17px/1.4 -apple-system, system-ui, sans-serif; }
+  h1{ font-size:22px; margin:0 0 4px; }
+  .sub{ color:var(--muted); margin:0 0 16px; font-size:15px; }
+  .card{ background:var(--card); border-radius:14px; padding:14px; margin-bottom:14px; }
+  .card h2{ font-size:17px; margin:0 0 6px; }
+  .card p{ margin:0 0 10px; color:var(--muted); font-size:15px; }
+  label.btn, button.btn{ display:block; width:100%; text-align:center; padding:14px; border-radius:12px; border:0; margin-top:8px;
+        background:var(--ink); color:#fff; font:600 17px -apple-system, system-ui, sans-serif; cursor:pointer; }
+  label.btn.accent, button.btn.accent{ background:var(--accent); }
+  button.btn[disabled]{ opacity:.35; }
+  input[type=file]{ display:none; }
+  .bar{ height:14px; background:#e6e3d8; border-radius:7px; overflow:hidden; margin-top:10px; }
+  .bar > i{ display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+  pre{ white-space:pre-wrap; word-break:break-word; background:#f7f6f1; border-radius:10px; padding:10px; margin:10px 0 0;
+       font:13px/1.45 ui-monospace, Menlo, monospace; min-height:40px; max-height:340px; overflow:auto; }
+  .ok{ color:var(--ok); font-weight:600; } .bad{ color:var(--bad); font-weight:600; }
+</style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<h1>Тест загрузки видео</h1>
+<p class="sub">Тестовая страница. Грузит файл на Диск кусками прямо из браузера, с докачкой. К позициям и таблице не привязана: файлы падают в папку «_video_test» тестового проекта.</p>
+
+<div class="card">
+  <h2>1. Вход</h2>
+  <div id="who" class="sub" style="margin:0 0 8px">не вошёл</div>
+  <div id="gbtn"></div>
+</div>
+
+<div class="card">
+  <h2>2. Файл</h2>
+  <p>Выбери видео из «Фото» (то самое, на 100 МБ) или возьми проверочные данные.</p>
+  <label class="btn accent">Выбрать видео<input id="file" type="file" accept="video/*"></label>
+  <button class="btn" id="btnSynth" disabled>Проверочный файл 20 МБ</button>
+  <div id="fileInfo" class="sub" style="margin:10px 0 0"></div>
+</div>
+
+<div class="card">
+  <h2>3. Загрузка</h2>
+  <button class="btn accent" id="btnGo" disabled>Загрузить на Диск</button>
+  <button class="btn" id="btnCut" disabled>Оборвать связь после 2-го куска (проверка докачки)</button>
+  <button class="btn" id="btnResume" disabled>Докачать</button>
+  <div class="bar"><i id="barI"></i></div>
+  <div id="status" class="sub" style="margin:8px 0 0"></div>
+  <pre id="log"></pre>
+</div>
+
+<script>
+const CLIENT_ID = '405482906699-mi9cp7c36qgi5vemsrgg4886goisapls.apps.googleusercontent.com';
+const EXEC = 'https://script.google.com/macros/s/AKfycbyph9mWX7eqImQWwJWdaQVyFCZQ4VkPS5wUO7kCfTFTE6NIlmXsRqgdxL01Mu49hI2a4g/exec';
+const PROJECT = 'тест';
+const $ = id => document.getElementById(id);
+let session = null, email = '', blob = null, fname = '', up = null /* {url, name, total, done} */, cutAfter = 0, aborted = false, curXhr = null;
+
+function log(m){
+  const t = new Date();
+  const hh = [t.getHours(),t.getMinutes(),t.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');
+  $('log').textContent = hh + '  ' + m + '\n' + $('log').textContent;
+}
+const mb = n => (n/1048576).toFixed(1) + ' МБ';
+
+async function api(body){
+  const r = await fetch(EXEC, { method:'POST', body: JSON.stringify(Object.assign({ project: PROJECT, session: session }, body)) });
+  return r.json();
+}
+async function onCredential(resp){
+  try{
+    const r = await fetch(EXEC, { method:'POST', body: JSON.stringify({ type:'auth_login', idToken: resp.credential, project: PROJECT }) });
+    const d = await r.json();
+    if(!d.ok || !d.session){ log('вход не удался: ' + (d.error || JSON.stringify(d))); return; }
+    session = d.session; email = d.email;
+    $('who').innerHTML = '<span class="ok">' + email + '</span> · роль в проекте «' + PROJECT + '»: ' + (d.role || '—');
+    log('вход выполнен: ' + email + ', роль ' + (d.role || '—'));
+    refresh();
+  }catch(e){ log('ошибка входа: ' + e); }
+}
+function initGoogle(){
+  if(!window.google || !google.accounts){ setTimeout(initGoogle, 300); return; }
+  google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCredential, auto_select: false });
+  google.accounts.id.renderButton($('gbtn'), { theme:'filled_blue', size:'large', text:'signin_with', locale:'ru', width: Math.min(340, window.innerWidth - 60) });
+}
+initGoogle();
+
+function refresh(){
+  $('btnSynth').disabled = !session;
+  $('btnGo').disabled = !(session && blob);
+  $('btnCut').disabled = !(session && blob);
+  $('btnResume').disabled = !(session && blob && up && up.done < up.total);
+  $('fileInfo').textContent = blob ? (fname + ', ' + mb(blob.size)) : '';
+}
+$('file').onchange = e => {
+  const f = e.target.files[0]; if(!f) return;
+  blob = f; fname = f.name; log('выбран файл ' + f.name + ', ' + mb(f.size) + ', тип ' + (f.type || '?'));
+  // тот же файл, что и при прерванной загрузке? тогда можно докачать
+  try{
+    const s = JSON.parse(localStorage.getItem('vup_state') || 'null');
+    if(s && s.name === f.name && s.total === f.size){ up = s; log('нашёл прерванную загрузку этого файла: ' + mb(s.done) + ' из ' + mb(s.total)); }
+    else up = null;
+  }catch(err){ up = null; }
+  refresh();
+};
+$('btnSynth').onclick = () => {
+  blob = new Blob([new Uint8Array(20 * 1048576)], { type:'video/mp4' }); fname = 'synthetic.mp4'; up = null;
+  log('проверочный файл: 20 МБ нулей'); refresh();
+};
+
+function saveState(){ try{ localStorage.setItem('vup_state', JSON.stringify(up)); }catch(e){} }
+
+// один кусок: PUT с Content-Range. Возвращает {status, range, text}
+function putRange(url, start, end, total, data){
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest(); curXhr = x;
+    x.open('PUT', url);
+    x.setRequestHeader('Content-Range', data ? ('bytes ' + start + '-' + (end - 1) + '/' + total) : ('bytes */' + total));
+    if(data) x.upload.onprogress = ev => { if(ev.lengthComputable) bar(start + ev.loaded, total); };
+    x.onload = () => res({ status: x.status, range: x.getResponseHeader('Range'), text: x.responseText });
+    x.onerror = () => rej(new Error('сеть оборвалась'));
+    x.onabort = () => rej(new Error('прервано'));
+    x.send(data ? blob.slice(start, end) : null);
+  });
+}
+function bar(done, total){ $('barI').style.width = Math.min(100, done / total * 100).toFixed(1) + '%'; }
+
+// сколько байт Диск уже принял
+async function serverOffset(){
+  const r = await putRange(up.url, 0, 0, up.total, null);
+  if(r.status === 200 || r.status === 201) return up.total;
+  if(r.status === 308){
+    if(r.range){ const m = /bytes=0-(\d+)/.exec(r.range); return m ? Number(m[1]) + 1 : 0; }
+    log('(Диск не показал заголовок Range — беру последнее подтверждённое: ' + mb(up.done) + ')');
+    return up.done;
+  }
+  throw new Error('статус докачки ' + r.status);
+}
+
+async function run(){
+  if(!up){
+    log('прошу у скрипта сеанс загрузки на Диск…');
+    const d = await api({ type:'video_upload_start', filename: fname, size: blob.size, mime: blob.type || 'video/quicktime', origin: location.origin });
+    if(!d.ok){ log('отказ: ' + (d.error || '') + ' ' + (d.detail || '')); return; }
+    up = { url: d.uploadUrl, name: d.filename, total: blob.size, done: 0, chunk: d.chunkSize };
+    saveState(); log('сеанс открыт, файл на Диске будет называться ' + d.filename + ', куски по ' + mb(d.chunkSize));
+  } else {
+    log('докачиваю: спрашиваю у Диска, сколько он уже принял…');
+    up.chunk = up.chunk || 8 * 1048576;
+    up.done = await serverOffset(); saveState(); log('Диск принял ' + mb(up.done));
+  }
+  aborted = false; const t0 = Date.now(), startDone = up.done; let n = 0, failures = 0;
+  while(up.done < up.total){
+    const start = up.done, end = Math.min(up.total, start + up.chunk);
+    try{
+      const r = await putRange(up.url, start, end, up.total, true);
+      if(r.status === 308){ up.done = end; }
+      else if(r.status === 200 || r.status === 201){ up.done = up.total; up.result = r.text; }
+      else throw new Error('Диск ответил ' + r.status + ' ' + String(r.text).slice(0, 120));
+      failures = 0; n++; saveState(); bar(up.done, up.total);
+      const sec = (Date.now() - t0) / 1000, speed = (up.done - startDone) / sec / 1048576 * 8;
+      $('status').textContent = mb(up.done) + ' из ' + mb(up.total) + ' · ' + speed.toFixed(1) + ' Мбит/с';
+      log('кусок ' + (start / up.chunk + 1) + ' принят (' + mb(end - start) + ')');
+      if(cutAfter && n >= cutAfter){ cutAfter = 0; log('<ПРОВЕРКА> связь оборвана специально. Нажми «Докачать».'); refresh(); return; }
+    }catch(e){
+      failures++; log('ошибка на куске: ' + e.message + ' (попытка ' + failures + ')');
+      if(failures > 4){ log('не получается, останавливаюсь. Нажми «Докачать» позже.'); refresh(); return; }
+      await new Promise(r => setTimeout(r, 1500 * failures));
+      try{ up.done = await serverOffset(); log('после сбоя Диск принял ' + mb(up.done)); }catch(e2){ log('не могу узнать, сколько принято: ' + e2.message); }
+    }
+  }
+  let fileId = '';
+  try{ fileId = JSON.parse(up.result || '{}').id || ''; }catch(e){}
+  if(!fileId){ log('загружено, но ID файла Диск не вернул: ' + String(up.result).slice(0, 200)); return; }
+  const sec = (Date.now() - t0) / 1000;
+  log('все куски приняты за ' + sec.toFixed(1) + ' с. Подтверждаю у скрипта…');
+  const d = await api({ type:'video_upload_done', fileId: fileId });
+  if(d.ok){ log('<ГОТОВО> ' + d.name + ', ' + mb(d.size) + ' на Диске, ссылка: ' + d.url); $('status').innerHTML = '<span class="ok">Готово: ' + d.name + ' (' + mb(d.size) + ' на Диске)</span>'; localStorage.removeItem('vup_state'); }
+  else log('скрипт не подтвердил: ' + (d.error || JSON.stringify(d)));
+  window.__vupResult = d; refresh();
+}
+$('btnGo').onclick = () => { up = null; cutAfter = 0; $('barI').style.width = '0'; run().catch(e => log('сбой: ' + e.message)); };
+$('btnCut').onclick = () => { up = null; cutAfter = 2; $('barI').style.width = '0'; run().catch(e => log('сбой: ' + e.message)); };
+$('btnResume').onclick = () => { cutAfter = 0; run().catch(e => log('сбой: ' + e.message)); };
+window.__vup = { run, get up(){ return up; }, set cutAfter(v){ cutAfter = v; }, pickSynth(mbSize){ blob = new Blob([new Uint8Array(mbSize * 1048576)], { type:'video/mp4' }); fname = 'synthetic.mp4'; up = null; refresh(); } };
+</script>
+</body>
+</html>
