@@ -26,6 +26,8 @@
 <button onclick="go('F')"><b>F</b><span>accept не указан</span></button>
 
 <div id="log">Пока ничего не выбрано.</div>
+<button id="shareBtn" style="display:none; margin-top:12px;" onclick="doShare()"><b>Сохранить в «Фото» через «Поделиться»</b><span>откроется меню iPhone; ищи пункт «Сохранить видео»</span></button>
+<div id="shareLog" style="margin-top:8px; font-size:13px; color:#555;"></div>
 
 <input type="file" id="inp" multiple style="display:none">
 <script>
@@ -45,8 +47,23 @@
     inp.value = '';
     inp.click();
   }
+  let picked = [];
+  async function doShare(){
+    const sl = document.getElementById('shareLog');
+    const f = picked[0];
+    if(!f){ sl.textContent = 'Нет файла.'; return; }
+    try{
+      if(!navigator.share){ sl.textContent = 'В этом браузере нет «Поделиться».'; return; }
+      if(navigator.canShare && !navigator.canShare({ files: [f] })){ sl.textContent = 'canShare: этот файл поделиться нельзя.'; return; }
+      await navigator.share({ files: [f] });
+      sl.textContent = 'Меню «Поделиться» закрыто без ошибки.';
+    } catch(e){ sl.textContent = 'Ошибка: ' + (e && e.name) + ' ' + (e && e.message); }
+  }
   inp.addEventListener('change', () => {
     const fs = Array.from(inp.files || []);
+    picked = fs;
+    document.getElementById('shareBtn').style.display = fs.length ? 'block' : 'none';
+    document.getElementById('shareLog').textContent = '';
     if(!fs.length){ log.textContent = 'Вариант ' + cur + ': ничего не выбрано.'; return; }
     log.textContent = 'Вариант ' + cur + ':\n' + fs.map(f => f.name + '\n  тип: ' + (f.type || '(пусто)') + '\n  размер: ' + (f.size / 1048576).toFixed(1) + ' МБ').join('\n');
   });
