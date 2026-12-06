@@ -120,7 +120,7 @@ console.log('P9 выпадающие списки и вид таблицы до�
   check('заголовок «проект»', JSON.stringify(acc.rows[0]) === JSON.stringify(['почта', 'роль', 'проект', 'заметка']), JSON.stringify(acc.rows[0]));
   check('роль — выпадающий список', acc.validations && JSON.stringify(acc.validations['B2:B1000'].list) === JSON.stringify(['Просмотр', 'Оператор', 'Редактор']));
   check('проект — список из листа «проекты»', acc.validations['C2:C1000'].range === 'G2:G1000');
-  check('источник списка — формула со «*» и кодами проектов', /FILTER\(A2:A/.test(env.adminProjects().formulas.G2) && /"\*"/.test(env.adminProjects().formulas.G2)); }
+  check('источник списка — формула со «*» и кодами проектов', /\{"\*";A2:A\}/.test(env.adminProjects().formulas.G2) && /"\*"/.test(env.adminProjects().formulas.G2)); }
 
 console.log('P10 перенос со старой таблицы (колонка «проекты» → «проект»)');
 { const env = makeEnv(path, { transform: on }); const o = env.mkToken('owner@test.app');
