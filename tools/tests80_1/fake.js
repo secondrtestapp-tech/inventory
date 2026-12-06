@@ -87,7 +87,7 @@ function makeEnv(scriptPath, opts) {
         const book = { id, title, created: new Date(1e12 + state.adminCreated * 1000), sheets: [sh], getId: () => id, getSheets: () => book.sheets,
           getSheetByName: n => book.sheets.find(x => x.name === n) || null, insertSheet: n => { const x = new FSheet(n, []); x.rows = []; book.sheets.push(x); return x; } };
         adminBooks[id] = book;
-        bookFiles[id] = { id, name: title, parents: [ROOTF], moveTo(folder) { this.parents = [folder]; folder.files.push(this); book.folder = folder; } };
+        bookFiles[id] = { id, name: title, parents: [ROOTF], getParents() { const a = this.parents.slice(); let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; }, moveTo(folder) { this.parents = [folder]; folder.files.push(this); book.folder = folder; } };
         return book;
       },
     },
