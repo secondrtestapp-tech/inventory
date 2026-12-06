@@ -1,8 +1,12 @@
 // Имитация Google Apps Script для проверки логики сохранения (без настоящей таблицы и Диска)
 const vm = require('vm'), fs = require('fs');
 
-function makeEnv(scriptPath) {
-  const state = { clock: 1_000_000, locksHeld: 0, lockTaken: 0, lockMax: 0, transcribeCalls: 0, uid: 0, fileSeq: 0 };
+function makeEnv(scriptPath, opts) {
+  opts = opts || {};
+  const state = { clock: 1_000_000, locksHeld: 0, lockTaken: 0, lockMax: 0, transcribeCalls: 0, uid: 0, fileSeq: 0, tokenCalls: 0, adminCreated: 0 };
+  const tokens = {};   // строка токена -> что вернёт tokeninfo (или отсутствует — ответ 400)
+  const props = {};    // свойства скрипта
+  const adminBooks = {}; // id -> имитация созданной таблицы
   const hooks = {}; // onAppendRow, onCreateFile — одноразовые вызовы «в середине» запроса
   const cache = {};
 
@@ -18,6 +22,7 @@ function makeEnv(scriptPath) {
       if (typeof r === 'string') return { setNumberFormat() {} };
       nr = nr || 1; nc = nc || 1;
       return {
+        getRichTextValues() { return this.getValues(); },
         getValues() { const out = []; for (let i = 0; i < nr; i++) { const row = self.rows[r - 1 + i] || []; out.push(Array.from({ length: nc }, (_, j) => row[c - 1 + j] === undefined ? '' : row[c - 1 + j])); } return out; },
         setValues(v) { for (let i = 0; i < nr; i++) { self.rows[r - 1 + i] = self.rows[r - 1 + i] || []; for (let j = 0; j < nc; j++) self.rows[r - 1 + i][c - 1 + j] = v[i][j]; } },
         setValue(v) { self.rows[r - 1][c - 1] = v; },
@@ -27,6 +32,8 @@ function makeEnv(scriptPath) {
       };
     }
     deleteRow(n) { this.rows.splice(n - 1, 1); }
+    getLastColumn() { return this.rows.reduce((m, r) => Math.max(m, r.length), 0); }
+    setName(n) { this.name = n; }
     setFrozenRows() {} setColumnWidth() {}
     getParent() { return { getSpreadsheetTimeZone: () => 'UTC' }; }
   }
@@ -58,16 +65,42 @@ function makeEnv(scriptPath) {
   const ctx = {
     console, Date: FakeDate, JSON, Math, String, Number, Array, Object, RegExp, parseInt, isNaN, Error,
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ txt: t, setMimeType() { return this; }, getContent() { return this.txt; } }) },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => getSheet(n, ['x']) }) },
+    SpreadsheetApp: {
+      openById: id => {
+        if (adminBooks[id]) return adminBooks[id];
+        if (String(id).startsWith('admin-')) throw new Error('нет таблицы ' + id);
+        return { getSheetByName: n => sheets[n] || null, insertSheet: n => getSheet(n, ['x']) };
+      },
+      create: title => {
+        state.adminCreated++;
+        const id = 'admin-' + state.adminCreated;
+        const sh = new FSheet('Лист1', []); sh.rows = [];
+        const book = { id, title, sheets: [sh], getId: () => id, getSheets: () => book.sheets,
+          getSheetByName: n => book.sheets.find(x => x.name === n) || null, insertSheet: n => { const x = new FSheet(n, []); x.rows = []; book.sheets.push(x); return x; } };
+        adminBooks[id] = book; return book;
+      },
+    },
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@test.app' }) },
     Utilities: {
       getUuid: () => 'uuid-' + (++state.uid).toString(16).padStart(8, '0'),
       formatDate: () => '01.01.2026 00:00:00.000',
       sleep: ms => { state.clock += ms; },
       base64Decode: s => Buffer.from(String(s).replace(/[^A-Za-z0-9+/=]/g, ''), 'base64'),
       newBlob: (bytes, type, name) => ({ bytes, type, name }),
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      computeDigest: (alg, str) => Array.from(require('crypto').createHash('sha256').update(String(str)).digest()),
+      base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'),
     },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k === 'OPENAI_API_KEY' ? 'k' : null) }) },
-    UrlFetchApp: { fetch: () => { state.transcribeCalls++; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ text: 'распознано' }) }; } },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k === 'OPENAI_API_KEY' ? 'k' : (k in props ? props[k] : null)), setProperty: (k, v) => { props[k] = v; } }) },
+    UrlFetchApp: { fetch: url => {
+      if (String(url).indexOf('oauth2.googleapis.com/tokeninfo') !== -1) {
+        state.tokenCalls++;
+        const tok = decodeURIComponent(String(url).split('id_token=')[1]);
+        const t = tokens[tok];
+        if (!t) return { getResponseCode: () => 400, getContentText: () => '{"error":"invalid_token"}' };
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify(t) };
+      }
+      state.transcribeCalls++; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ text: 'распознано' }) }; } },
     LockService: { getScriptLock: () => ({
       waitLock() { if (state.locksHeld) throw new Error('Lock timeout'); state.locksHeld = 1; state.lockTaken++; },
       releaseLock() { state.locksHeld = 0; } }) },
@@ -80,16 +113,23 @@ function makeEnv(scriptPath) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), ctx);
+  let source = fs.readFileSync(scriptPath, 'utf8');
+  if (opts.transform) source = opts.transform(source);
+  vm.runInContext(source, ctx);
   // слой таблицы: вместо настоящих RichText-ячеек храним массивы ссылок
   vm.runInContext(`
     getOrCreateSheet = function(ss, name, header, wrapCols){ return __getSheet(name, header); };
+    linksFromRichText = function(v){ return Array.isArray(v) ? v.map(x=>x.url) : []; };
     readCellLinks = function(sheet, row, col){ const v = (sheet.rows[row-1]||[])[col-1]; return Array.isArray(v) ? v.map(x=>({filename:x.filename,url:x.url})) : []; };
     buildMultiLinkCell = function(items){ return items.map(x=>({filename:x.filename,url:x.url})); };
     writePackCell = function(sheet,row,pack){ sheet.rows[row-1][1] = String(pack); };
     logVoiceNote = function(){ __voiceLogs.n++; };
   `, Object.assign(ctx, { __getSheet: getSheet, __voiceLogs: (state.voice = { n: 0 }) }));
   const post = o => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(o) } }).getContent());
-  return { ctx, state, hooks, sheets, getSheet, post, cache, allFiles, rootFolders };
+  const get = params => JSON.parse(ctx.doGet({ parameter: params || {} }).getContent());
+  // выдать токен: возвращает строку токена, которую «примет» tokeninfo
+  const mkToken = (email, extra) => { const tok = 'tok-' + email + '-' + (++state.uid); tokens[tok] = Object.assign({ aud: '405482906699-mi9cp7c36qgi5vemsrgg4886goisapls.apps.googleusercontent.com', iss: 'https://accounts.google.com', email, email_verified: 'true', exp: String(Math.floor(state.clock / 1000) + 3600) }, extra || {}); return tok; };
+  const adminAccess = () => { const id = props.ADMIN_SHEET_ID; return id ? adminBooks[id].getSheetByName('доступ') : null; };
+  return { ctx, state, hooks, sheets, getSheet, post, get, cache, allFiles, rootFolders, tokens, props, mkToken, adminAccess };
 }
 module.exports = { makeEnv };

@@ -23,7 +23,7 @@
 </head>
 <body>
 <h1>Тест входа через Google</h1>
-<div class="sub">Тестовая страница, на данные приложения не влияет. Версия t1.</div>
+<div class="sub">Тестовая страница, на данные приложения не влияет. Версия t2.</div>
 
 <div class="card">
   <div class="row"><span>Как открыто</span><b id="mode">…</b></div>
@@ -46,6 +46,7 @@
   <div class="row"><span>Заняла (с телефона до ответа)</span><b id="ms">—</b></div>
   <div class="row"><span>Внутри скрипта</span><b id="sms">—</b></div>
   <div class="row"><span>Из кэша скрипта</span><b id="cached">—</b></div>
+  <div class="row"><span>Роль в проекте</span><b id="role">—</b></div>
 </div>
 
 <div class="card"><div id="log"></div></div>
@@ -105,6 +106,8 @@ async function check(){
       $('srv').textContent = 'принято: ' + j.email; $('srv').className = 'ok';
       $('sms').textContent = Math.round(j.serverMs) + ' мс';
       $('cached').textContent = j.cached ? 'да' : 'нет';
+      $('role').textContent = j.role === undefined ? 'скрипт не отдаёт роль' : (j.noAccess ? 'нет доступа' : (j.role || '—'));
+      log('роль: ' + (j.noAccess ? 'нет доступа' : (j.role || 'не передана')) + ', вход обязателен: ' + (j.required ? 'да' : 'нет'));
       log('сервер: принято, ' + j.email + ', всего ' + ms + ' мс, в скрипте ' + j.serverMs + ' мс, кэш: ' + (j.cached?'да':'нет'));
     } else {
       $('srv').textContent = 'отказ: ' + j.error; $('srv').className = 'bad';
