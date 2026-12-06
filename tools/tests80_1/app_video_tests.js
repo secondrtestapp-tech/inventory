@@ -1,4 +1,4 @@
-// Видео у позиции и у пачки в приложении (v84.2+): node app_video_tests.js
+// Видео у позиции и у пачки в приложении (v84.3+): node app_video_tests.js
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs');
 const html = fs.readFileSync('/home/claude/inventory/index.html');
@@ -69,7 +69,7 @@ const ROWS = [
 
   console.log('V1 видео пачки: куски на Диск, подтверждение, ссылка в списке');
   { const { page, log, up, ctx } = await mk({});
-    ok(await page.evaluate(() => APP_VERSION) === 'v84.2', 'версия v84.2');
+    ok(await page.evaluate(() => APP_VERSION) === 'v84.3', 'версия v84.3');
     ok(await vis(page, '#addPackLibBtn') && !(await page.$('#packVideoAddBtn')), 'есть «Медиатека» пачки, отдельной кнопки «видео пачки» нет');
     await page.setInputFiles('#packLibInput', file(20 * MB));
     ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2), 'в списке пачки две ссылки (старая + новая)');
@@ -220,6 +220,25 @@ const ROWS = [
     await page.setInputFiles('#packLibInput', [file(10 * MB, 'IMG_V3.mov')]);
     await page.waitForTimeout(300);
     ok(log.posts.filter(p => p.type === 'video_upload_start').length === 2, 'второй выбор запустил вторую загрузку');
+    await ctx.close(); }
+
+  console.log('V14 «Выбрать файлы»: PDF и прочее не принимается ни как фото, ни как видео');
+  { const { page, log, ctx } = await mk({});
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    await page.evaluate(() => { window.__toasts = []; const _t = showToast; showToast = m => { window.__toasts.push(String(m)); return _t(m); }; });
+    const before = await page.evaluate(() => packPhotosArr.length);
+    await page.setInputFiles('#packLibInput', [{ name: 'doc.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') }]);
+    await page.waitForTimeout(500);
+    ok(await page.evaluate(n => packPhotosArr.length === n, before), 'PDF не стал фото пачки');
+    ok(log.posts.every(p => p.type !== 'pack_photo' && p.type !== 'video_upload_start'), 'на сервер ничего не ушло');
+    ok((await page.evaluate(() => window.__toasts)).some(t => /не фото и не видео/.test(t)), 'сказано, что это не фото и не видео');
+    await page.setInputFiles('#packLibInput', [{ name: 'doc.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') }, { name: 'IMG_9.png', mimeType: 'image/png', buffer: PNG }]);
+    await page.waitForTimeout(700);
+    ok(await page.evaluate(n => packPhotosArr.length === n + 1, before), 'вместе с PDF фото всё равно добавилось (одно)');
+    await page.evaluate(() => openSheetNew());
+    await page.setInputFiles('#posLibInput', [{ name: 'a.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('x') }]);
+    await page.waitForTimeout(400);
+    ok(await page.evaluate(() => sheetPhotos.length) === 0, 'в карточке позиции файл не принят');
     await ctx.close(); }
 
   await browser.close(); srv.close();

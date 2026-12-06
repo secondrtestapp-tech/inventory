@@ -496,7 +496,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v84.2';
+const APP_VERSION = 'v84.3';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -1742,6 +1742,9 @@ const vMB = n => (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + ' МБ';
 function isVideoFile(f){
   return (f.type && f.type.indexOf('video/') === 0) || (!f.type && /\.(mov|mp4|m4v)$/i.test(f.name || ''));
 }
+function isImageFile(f){
+  return (f.type && f.type.indexOf('image/') === 0) || (!f.type && /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(f.name || ''));
+}
 function videoGate(){
   if(myRank() < 2) return false;
   if(!auth){ showToast('Нужен вход'); return false; }
@@ -1984,8 +1987,11 @@ const LIB_VIDEO_MAX = 1; // видео за один выбор; ещё одно
 function takeLibraryFiles(e, kind){
   const all = Array.from(e.target.files || []);
   e.target.value = ''; // File-объекты в массиве остаются рабочими
-  const allVideos = all.filter(isVideoFile);
-  const photos = all.filter(f => !isVideoFile(f));
+  // «Выбрать файлы» на iPhone даёт любой файл (PDF и т.п.): принимаем только фото и видео
+  const okFiles = all.filter(f => isVideoFile(f) || isImageFile(f));
+  if(okFiles.length < all.length) showToast(`Это не фото и не видео: пропущено ${all.length - okFiles.length}`);
+  const allVideos = okFiles.filter(isVideoFile);
+  const photos = okFiles.filter(f => !isVideoFile(f));
   // лимиты отдельные: до LIB_MAX фото и до LIB_VIDEO_MAX видео за один выбор
   const videos = allVideos.slice(0, LIB_VIDEO_MAX);
   startLibraryVideos(videos, kind); // видео сразу на загрузку
