@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Тест входа через Google</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Тест входа">
+<style>
+  body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:16px;padding-top:max(16px,env(safe-area-inset-top));background:#f3f4f6;color:#111}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:#555;font-size:14px;margin-bottom:14px}
+  .card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .row{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:15px}
+  .row b{font-weight:600}
+  .ok{color:#0a7d33}.bad{color:#c0262d}
+  button{font-size:17px;padding:12px 14px;border-radius:10px;border:1px solid #bbb;background:#fff;width:100%;margin-top:8px}
+  button.main{background:#1a73e8;color:#fff;border-color:#1a73e8}
+  #log{font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;max-height:260px;overflow:auto}
+  #gbtn{min-height:44px}
+</style>
+</head>
+<body>
+<h1>Тест входа через Google</h1>
+<div class="sub">Тестовая страница, на данные приложения не влияет. Версия t1.</div>
+
+<div class="card">
+  <div class="row"><span>Как открыто</span><b id="mode">…</b></div>
+  <div class="row"><span>Интернет</span><b id="net">…</b></div>
+  <div class="row"><span>Вход</span><b id="state">не выполнен</b></div>
+  <div class="row"><span>Почта</span><b id="email">—</b></div>
+  <div class="row"><span>Подтверждение действует ещё</span><b id="left">—</b></div>
+  <div class="row"><span>Всего оно живёт</span><b id="life">—</b></div>
+</div>
+
+<div class="card">
+  <div id="gbtn"></div>
+  <button id="btnCheck">Проверить вход на сервере</button>
+  <button id="btnSilent">Обновить подтверждение без нажатий</button>
+  <button id="btnOut">Выйти (стереть вход на этом устройстве)</button>
+</div>
+
+<div class="card">
+  <div class="row"><span>Последняя проверка на сервере</span><b id="srv">—</b></div>
+  <div class="row"><span>Заняла (с телефона до ответа)</span><b id="ms">—</b></div>
+  <div class="row"><span>Внутри скрипта</span><b id="sms">—</b></div>
+  <div class="row"><span>Из кэша скрипта</span><b id="cached">—</b></div>
+</div>
+
+<div class="card"><div id="log"></div></div>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+const CLIENT_ID = '405482906699-mi9cp7c36qgi5vemsrgg4886goisapls.apps.googleusercontent.com';
+const EXEC = 'https://script.google.com/macros/s/AKfycbyph9mWX7eqImQWwJWdaQVyFCZQ4VkPS5wUO7kCfTFTE6NIlmXsRqgdxL01Mu49hI2a4g/exec';
+const KEY = 'login_test_v1';
+const $ = id => document.getElementById(id);
+let cred = null; // { token, exp, iat, email }
+
+function log(m){
+  const t = new Date();
+  const hh = [t.getHours(),t.getMinutes(),t.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');
+  $('log').textContent = hh + '  ' + m + '\n' + $('log').textContent;
+}
+function parseJwt(tok){
+  try{
+    const p = tok.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+    return JSON.parse(decodeURIComponent(escape(atob(p))));
+  }catch(e){ return null; }
+}
+function fmt(sec){
+  if(sec <= 0) return 'истекло';
+  const m = Math.floor(sec/60), s = Math.floor(sec%60);
+  return m + ' мин ' + String(s).padStart(2,'0') + ' с';
+}
+function setCred(token, how){
+  const p = parseJwt(token);
+  if(!p){ log('не удалось прочитать подтверждение'); return; }
+  cred = { token, exp: p.exp, iat: p.iat, email: p.email };
+  try{ localStorage.setItem(KEY, JSON.stringify(cred)); }catch(e){ log('память браузера недоступна: ' + e.message); }
+  $('life').textContent = fmt(p.exp - p.iat);
+  log(how + ': почта ' + p.email + ', живёт ' + fmt(p.exp - p.iat));
+  show();
+}
+function show(){
+  if(!cred){ $('state').textContent = 'не выполнен'; $('state').className=''; $('email').textContent='—'; $('left').textContent='—'; return; }
+  const left = cred.exp - Date.now()/1000;
+  $('state').textContent = left > 0 ? 'выполнен' : 'подтверждение истекло';
+  $('state').className = left > 0 ? 'ok' : 'bad';
+  $('email').textContent = cred.email;
+  $('left').textContent = fmt(left);
+}
+function net(){ $('net').textContent = navigator.onLine ? 'есть' : 'нет'; $('net').className = navigator.onLine ? 'ok' : 'bad'; }
+
+async function check(){
+  if(!cred){ log('сначала войди'); return; }
+  const t0 = performance.now();
+  try{
+    const r = await fetch(EXEC, { method:'POST', body: JSON.stringify({ type:'auth_check', idToken: cred.token }) });
+    const j = await r.json();
+    const ms = Math.round(performance.now() - t0);
+    $('ms').textContent = ms + ' мс';
+    if(j.ok){
+      $('srv').textContent = 'принято: ' + j.email; $('srv').className = 'ok';
+      $('sms').textContent = Math.round(j.serverMs) + ' мс';
+      $('cached').textContent = j.cached ? 'да' : 'нет';
+      log('сервер: принято, ' + j.email + ', всего ' + ms + ' мс, в скрипте ' + j.serverMs + ' мс, кэш: ' + (j.cached?'да':'нет'));
+    } else {
+      $('srv').textContent = 'отказ: ' + j.error; $('srv').className = 'bad';
+      log('сервер: ОТКАЗ — ' + j.error + ' (' + ms + ' мс)');
+    }
+  }catch(e){
+    $('ms').textContent = '—';
+    $('srv').textContent = 'нет связи'; $('srv').className = 'bad';
+    log('сервер недоступен: ' + e.message);
+  }
+}
+
+function onCredential(resp){ setCred(resp.credential, 'вход'); check(); }
+
+function initGoogle(){
+  if(!window.google || !google.accounts){ setTimeout(initGoogle, 300); return; }
+  google.accounts.id.initialize({
+    client_id: CLIENT_ID,
+    callback: onCredential,
+    auto_select: true,
+    cancel_on_tap_outside: false
+  });
+  google.accounts.id.renderButton($('gbtn'), { theme:'filled_blue', size:'large', text:'signin_with', locale:'ru', width: Math.min(340, window.innerWidth - 60) });
+  log('кнопка входа готова');
+}
+
+$('btnCheck').onclick = check;
+$('btnSilent').onclick = () => {
+  if(!window.google || !google.accounts){ log('Google ещё не загрузился (нет интернета?)'); return; }
+  log('прошу Google выдать подтверждение без нажатий…');
+  google.accounts.id.prompt(n => {
+    let why = '';
+    try{
+      if(n.isNotDisplayed && n.isNotDisplayed()) why = 'не показано: ' + n.getNotDisplayedReason();
+      else if(n.isSkippedMoment && n.isSkippedMoment()) why = 'пропущено: ' + n.getSkippedReason();
+      else if(n.isDismissedMoment && n.isDismissedMoment()) why = 'закрыто: ' + n.getDismissedReason();
+    }catch(e){ why = String(e); }
+    if(why) log('ответ Google: ' + why);
+  });
+};
+$('btnOut').onclick = () => {
+  cred = null;
+  try{ localStorage.removeItem(KEY); }catch(e){}
+  try{ google.accounts.id.disableAutoSelect(); }catch(e){}
+  show(); log('вход стёрт на этом устройстве');
+};
+
+// режим запуска
+const standalone = (window.navigator.standalone === true) || window.matchMedia('(display-mode: standalone)').matches;
+$('mode').textContent = standalone ? '«Домой» (как приложение)' : 'вкладка браузера';
+net();
+window.addEventListener('online', () => { net(); log('интернет появился'); });
+window.addEventListener('offline', () => { net(); log('интернет пропал'); });
+document.addEventListener('visibilitychange', () => { log(document.hidden ? 'страница ушла в фон' : 'страница вернулась на экран'); show(); });
+
+// был ли вход раньше (проверяем, что запоминается между запусками)
+try{
+  const raw = localStorage.getItem(KEY);
+  if(raw){
+    cred = JSON.parse(raw);
+    $('life').textContent = fmt(cred.exp - cred.iat);
+    const left = cred.exp - Date.now()/1000;
+    log('нашёл сохранённый вход: ' + cred.email + ', осталось ' + fmt(left));
+  } else log('сохранённого входа нет');
+}catch(e){ log('не смог прочитать память браузера: ' + e.message); }
+show();
+setInterval(show, 1000);
+initGoogle();
+</script>
+</body>
+</html>
