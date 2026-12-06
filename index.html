@@ -496,7 +496,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v85.0';
+const APP_VERSION = 'v85.1';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -2970,9 +2970,18 @@ async function init(){
   await startApp();
 }
 
+// v85.1: человек открыл проект — одна запись в журнал этого проекта (при запуске приложения и после выбора проекта)
+function reportProjectOpened(){
+  if(!auth || !auth.session || !currentProject || !navigator.onLine) return;
+  try{
+    fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'auth_check', session: auth.session, project: currentProject, opened: true }) }).catch(() => {});
+  } catch(e){ /* журнал не должен мешать работе */ }
+}
+
 async function startApp(){
   if(appStarted) return;
   appStarted = true;
+  reportProjectOpened();
 
   // Переход по QR-коду ("…/inventory/?p=030&n=5") — приоритетнее обычного
   // восстановления последнего состояния: если отсканировали QR, значит явно хотели

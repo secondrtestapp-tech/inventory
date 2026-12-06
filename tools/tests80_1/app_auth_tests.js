@@ -58,7 +58,8 @@ const ROWS = [
     await page.waitForSelector('#fakeG');
     await page.evaluate(() => window.__gcb({ credential: 'GTOKEN' }));
     await page.waitForTimeout(900);
-    ok(log.auth.length === 1 && log.auth[0].type === 'auth_login' && log.auth[0].idToken === 'GTOKEN', 'ушёл auth_login с токеном Google');
+    ok(log.auth.filter(b => b.type === 'auth_login').length === 1 && log.auth[0].type === 'auth_login' && log.auth[0].idToken === 'GTOKEN', 'ушёл auth_login с токеном Google');
+    ok(log.auth.filter(b => b.opened === true).length === 1 && log.auth.filter(b => b.opened === true)[0].project === 'тест', 'после входа ушла одна запись «открыл проект»');
     ok(!(await overlayOpen(page)), 'экран входа закрылся');
     const st = await page.evaluate(() => JSON.parse(localStorage.getItem('opis_auth_v1')));
     ok(st && st.session === 'S.NEW' && st.email === 'ivan@test.app' && st.projects[0].role === 'Редактор', 'пропуск сохранён: ' + JSON.stringify(st));

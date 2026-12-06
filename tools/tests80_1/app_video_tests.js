@@ -1,4 +1,4 @@
-// Видео у позиции и у пачки в приложении (v85.0+): node app_video_tests.js
+// Видео у позиции и у пачки в приложении (v85.1+): node app_video_tests.js
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs');
 const html = fs.readFileSync('/home/claude/inventory/index.html');
@@ -54,7 +54,7 @@ const ROWS = [
       const req = route.request();
       if (req.method() === 'GET') { log.got++; return route.fulfill(J({ positions: o.rows || ROWS })); }
       let b; try { b = JSON.parse(req.postData()); } catch (e) { b = {}; }
-      if (b.type === 'auth_check') return route.fulfill(J({ ok: true, email: 'ivan@test.app', projects: PROJ }));
+      if (b.type === 'auth_check') { (log.auth = log.auth || []).push(b); return route.fulfill(J({ ok: true, email: 'ivan@test.app', projects: PROJ })); }
       log.posts.push(b);
       if (b.type === 'video_upload_start') { up.sessions++; return route.fulfill(J(o.start ? o.start(b, up) : { ok: true, uploadUrl: 'https://upload.fake/s' + up.sessions, chunkSize: 8 * MB })); }
       if (b.type === 'video_upload_done') return route.fulfill(J({ ok: true, url: VURL(100 + log.posts.length), name: 'x.mov', size: up.received }));
@@ -70,7 +70,7 @@ const ROWS = [
 
   console.log('V1 видео пачки: куски на Диск, подтверждение, ссылка в списке');
   { const { page, log, up, ctx } = await mk({});
-    ok(await page.evaluate(() => APP_VERSION) === 'v85.0', 'версия v85.0');
+    ok(await page.evaluate(() => APP_VERSION) === 'v85.1', 'версия v85.1');
     ok(await vis(page, '#addPackLibBtn') && !(await page.$('#packVideoAddBtn')), 'есть «Медиатека» пачки, отдельной кнопки «видео пачки» нет');
     await page.setInputFiles('#packLibInput', file(20 * MB));
     ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2), 'в списке пачки две ссылки (старая + новая)');
@@ -309,6 +309,15 @@ const ROWS = [
     await page.waitForTimeout(500);
     const left = await page.evaluate(() => dbVideoMetaAll());
     ok(left.length === 1 && left[0].key === 'other1', 'остановленная запись удалена, чужая на месте');
+    await ctx.close(); }
+
+  console.log('J1 «открыл проект»: при запуске уходит один запрос с opened и проектом');
+  { const { page, log, ctx } = await mk({});
+    await page.waitForTimeout(500);
+    const opened = (log.auth || []).filter(b => b.opened === true);
+    ok(opened.length === 1 && opened[0].project === 'тест' && opened[0].session === 'S.ONE', 'один запрос opened: ' + JSON.stringify(opened));
+    await page.evaluate(() => { lastAuthCheck = 0; return authCheck(true); });
+    ok((log.auth || []).filter(b => b.opened === true).length === 1, 'обычная проверка пропуска opened не шлёт');
     await ctx.close(); }
 
   await browser.close(); srv.close();
