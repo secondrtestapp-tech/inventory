@@ -19,7 +19,7 @@ function makeEnv(scriptPath, opts) {
     }
     getRange(r, c, nr, nc) {
       const self = this;
-      if (typeof r === 'string') return { setNumberFormat() {} };
+      if (typeof r === 'string') return { setNumberFormat() {}, setFormula(f) { (self.formulas = self.formulas || {})[r] = f; }, setDataValidation(v) { (self.validations = self.validations || {})[r] = v; }, a1: r };
       nr = nr || 1; nc = nc || 1;
       return {
         getRichTextValues() { return this.getValues(); },
@@ -39,13 +39,17 @@ function makeEnv(scriptPath, opts) {
     getParent() { return { getSpreadsheetTimeZone: () => 'UTC' }; }
   }
   const sheets = {};
-  const getSheet = (name, header) => (sheets[name] = sheets[name] || new FSheet(name, header || ['x']));
+  const getSheet = (name, header, ss) => {
+    if (ss && ss.sheets && ss.id && ss.id.startsWith('admin-')) { let sh = ss.sheets.find(x => x.name === name); if (!sh) { sh = new FSheet(name, header || ['x']); ss.sheets.push(sh); } return sh; }
+    return (sheets[name] = sheets[name] || new FSheet(name, header || ['x']));
+  };
 
   class FFolder {
-    constructor(name) { this.name = name; this.files = []; this.id = 'fld' + (++state.uid); this.subs = []; }
+    constructor(name, parent) { this.name = name; this.files = []; this.id = 'fld' + (++state.uid); this.subs = []; this.parent = parent || null; }
+    getParents() { const a = this.parent ? [this.parent] : []; let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; }
     getId() { return this.id; }
     getFoldersByName(n) { const m = this.subs.filter(f => f.name === n); let i = 0; return { hasNext: () => i < m.length, next: () => m[i++] }; }
-    createFolder(n) { const f = new FFolder(n); this.subs.push(f); return f; }
+    createFolder(n) { const f = new FFolder(n, this); this.subs.push(f); allFolders[f.id] = f; return f; }
     getFiles() { const a = this.files.slice(); let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; }
     createFile(blob) {
       if (hooks.onCreateFile) { const h = hooks.onCreateFile; hooks.onCreateFile = null; h(); }
@@ -59,7 +63,10 @@ function makeEnv(scriptPath, opts) {
     removeFile(file) { this.files = this.files.filter(f => f !== file); file.parents = file.parents.filter(p => p !== this); }
   }
   const allFiles = {};
+  const bookFiles = {};
   const rootFolders = [];
+  const allFolders = {};
+  const ROOTF = new FFolder('Мой диск'); ROOTF.id = 'root';
 
   const FakeDate = class extends Date { static now() { return state.clock; } };
 
@@ -67,10 +74,11 @@ function makeEnv(scriptPath, opts) {
     console, Date: FakeDate, JSON, Math, String, Number, Array, Object, RegExp, parseInt, isNaN, Error,
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ txt: t, setMimeType() { return this; }, getContent() { return this.txt; } }) },
     SpreadsheetApp: {
+      newDataValidation: () => { const v = {}; const b = { requireValueInList: (l) => { v.list = l; return b; }, requireValueInRange: (r) => { v.range = r.a1; return b; }, setAllowInvalid: () => b, build: () => v }; return b; },
       openById: id => {
         if (adminBooks[id]) return adminBooks[id];
         if (String(id).startsWith('admin-')) throw new Error('нет таблицы ' + id);
-        return { getSheetByName: n => sheets[n] || null, insertSheet: n => getSheet(n, ['x']) };
+        return { getId: () => id, getSheetByName: n => sheets[n] || null, insertSheet: n => getSheet(n, ['x']) };
       },
       create: title => {
         state.adminCreated++;
@@ -78,7 +86,9 @@ function makeEnv(scriptPath, opts) {
         const sh = new FSheet('Лист1', []); sh.rows = [];
         const book = { id, title, created: new Date(1e12 + state.adminCreated * 1000), sheets: [sh], getId: () => id, getSheets: () => book.sheets,
           getSheetByName: n => book.sheets.find(x => x.name === n) || null, insertSheet: n => { const x = new FSheet(n, []); x.rows = []; book.sheets.push(x); return x; } };
-        adminBooks[id] = book; return book;
+        adminBooks[id] = book;
+        bookFiles[id] = { id, name: title, parents: [ROOTF], moveTo(folder) { this.parents = [folder]; folder.files.push(this); book.folder = folder; } };
+        return book;
       },
     },
     Session: { getEffectiveUser: () => ({ getEmail: () => { if (opts.ownerThrows) throw new Error('Нет разрешения на вызов Session.getEffectiveUser'); return opts.ownerEmpty ? '' : 'owner@test.app'; } }) },
@@ -111,9 +121,11 @@ function makeEnv(scriptPath, opts) {
     DriveApp: {
       Access: { ANYONE_WITH_LINK: 1 }, Permission: { VIEW: 1 },
       getFoldersByName(n) { const m = rootFolders.filter(f => f.name === n); let i = 0; return { hasNext: () => i < m.length, next: () => m[i++] }; },
-      createFolder(n) { const f = new FFolder(n); rootFolders.push(f); return f; },
+      createFolder(n) { const f = new FFolder(n, ROOTF); rootFolders.push(f); allFolders[f.id] = f; return f; },
+      getRootFolder() { return ROOTF; },
+      getFolderById(id) { if (!allFolders[id]) throw new Error('нет папки ' + id); return allFolders[id]; },
       getFilesByName(n) { const m = Object.values(adminBooks).filter(b => b.title === n).map(b => ({ getId: () => b.id, getDateCreated: () => b.created })); let i = 0; return { hasNext: () => i < m.length, next: () => m[i++] }; },
-      getFileById(id) { if (!allFiles[id]) throw new Error('нет файла ' + id); return allFiles[id]; },
+      getFileById(id) { const f = allFiles[id] || bookFiles[id]; if (!f) throw new Error('нет файла ' + id); return f; },
     },
   };
   vm.createContext(ctx);
@@ -122,18 +134,23 @@ function makeEnv(scriptPath, opts) {
   vm.runInContext(source, ctx);
   // слой таблицы: вместо настоящих RichText-ячеек храним массивы ссылок
   vm.runInContext(`
-    getOrCreateSheet = function(ss, name, header, wrapCols){ return __getSheet(name, header); };
+    getOrCreateSheet = function(ss, name, header, wrapCols){ return __getSheet(name, header, ss); };
     linksFromRichText = function(v){ return Array.isArray(v) ? v.map(x=>x.url) : []; };
     readCellLinks = function(sheet, row, col){ const v = (sheet.rows[row-1]||[])[col-1]; return Array.isArray(v) ? v.map(x=>({filename:x.filename,url:x.url})) : []; };
     buildMultiLinkCell = function(items){ return items.map(x=>({filename:x.filename,url:x.url})); };
     writePackCell = function(sheet,row,pack){ sheet.rows[row-1][1] = String(pack); };
     logVoiceNote = function(){ __voiceLogs.n++; };
   `, Object.assign(ctx, { __getSheet: getSheet, __voiceLogs: (state.voice = { n: 0 }) }));
-  const post = o => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(o) } }).getContent());
-  const get = params => JSON.parse(ctx.doGet({ parameter: params || {} }).getContent());
+  const post = o => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ project: 'тест' }, o)) } }).getContent());
+  const get = params => JSON.parse(ctx.doGet({ parameter: Object.assign({ project: 'тест' }, params || {}) }).getContent());
   // выдать токен: возвращает строку токена, которую «примет» tokeninfo
   const mkToken = (email, extra) => { const tok = 'tok-' + email + '-' + (++state.uid); tokens[tok] = Object.assign({ aud: '405482906699-mi9cp7c36qgi5vemsrgg4886goisapls.apps.googleusercontent.com', iss: 'https://accounts.google.com', email, email_verified: 'true', exp: String(Math.floor(state.clock / 1000) + 3600) }, extra || {}); return tok; };
   const adminAccess = () => { const id = props.ADMIN_SHEET_ID; return id ? adminBooks[id].getSheetByName('доступ') : null; };
-  return { ctx, state, hooks, sheets, getSheet, post, get, cache, allFiles, rootFolders, tokens, props, mkToken, adminAccess };
+  const adminProjects = () => { const id = props.ADMIN_SHEET_ID; return id ? adminBooks[id].getSheetByName('проекты') : null; };
+  // таблица данных проекта (книга) и её лист; для «тест» — общий набор sheets
+  const projectRow = code => { const pr = adminProjects(); return pr ? pr.rows.slice(1).find(r => String(r[0]).toLowerCase() === String(code).toLowerCase()) : null; };
+  const projectSheet = (code, name) => { const r = projectRow(code); if (!r || !r[4]) return null; if (r[4] === '1-6puhd5eem-11dWfMulEeI8Ws0Ho-TbwIs6AMR-TP6g') return sheets[name] || null; const b = adminBooks[r[4]]; return b ? (b.getSheetByName(name)) : null; };
+  const addProject = (code, name, folderName) => { adminProjects().rows.push([code, name, folderName || '', '', '']); delete cache['prj:v1']; };
+  return { ctx, state, hooks, sheets, getSheet, post, get, cache, allFiles, allFolders, rootFolders, tokens, props, mkToken, adminAccess, adminProjects, projectRow, projectSheet, addProject, adminBooks, bookFiles, ROOTF };
 }
 module.exports = { makeEnv };

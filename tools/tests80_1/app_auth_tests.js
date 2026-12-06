@@ -17,7 +17,10 @@ const ROWS = [
   async function mk(o) {
     o = o || {};
     const ctx = await browser.newContext({ viewport: { width: 420, height: 800 } });
-    if (o.auth) await ctx.addInitScript(a => { try { if (!localStorage.getItem('__seeded')) { localStorage.setItem('opis_auth_v1', JSON.stringify(a)); localStorage.setItem('__seeded', '1'); } } catch (e) {} }, Object.assign({ session: 'S.ONE', exp: Math.floor(Date.now() / 1000) + 86400 * 14, email: 'ivan@test.app', role: 'Редактор' }, o.auth));
+    const role = (o.auth && o.auth.role) || 'Редактор';
+    const PROJ = o.projects || [{ code: 'тест', name: 'First Project', role }];
+    if (o.auth) await ctx.addInitScript(a => { try { if (!localStorage.getItem('__seeded')) { localStorage.setItem('opis_auth_v1', JSON.stringify(a.auth)); if (a.choice) localStorage.setItem('opis_project_v1', a.choice); localStorage.setItem('__seeded', '1'); } } catch (e) {} },
+      { auth: Object.assign({ session: 'S.ONE', exp: Math.floor(Date.now() / 1000) + 86400 * 14, email: 'ivan@test.app', projects: PROJ }, o.auth, { role: undefined }), choice: o.choice === undefined ? PROJ[0].code : o.choice });
     // поддельный Google: запоминает callback, рисует кнопку
     await ctx.addInitScript(() => { window.google = { accounts: { id: { initialize: c => { window.__gcb = c.callback; }, renderButton: el => { el.innerHTML = '<button id="fakeG">G</button>'; }, disableAutoSelect: () => {} } } }; });
     const page = await ctx.newPage();
@@ -27,11 +30,11 @@ const ROWS = [
       const req = route.request();
       if (req.method() === 'GET') { log.gets.push(req.url()); return route.fulfill(J(o.get ? o.get(req.url(), log) : { positions: ROWS })); }
       let b; try { b = JSON.parse(req.postData()); } catch (e) { b = {}; }
-      if (b.type === 'auth_login' || b.type === 'auth_check') { log.auth.push(b); if (o.authAbort) return route.abort(); return route.fulfill(J(o.authReply ? o.authReply(b, log) : (b.type === 'auth_check' ? { ok: true, email: 'ivan@test.app', role: (o.auth && o.auth.role) || 'Редактор' } : { ok: true, email: 'ivan@test.app', role: 'Редактор', session: 'S.NEW', sessionExp: Math.floor(Date.now() / 1000) + 86400 * 14 }))); }
+      if (b.type === 'auth_login' || b.type === 'auth_check') { log.auth.push(b); if (o.authAbort) return route.abort(); return route.fulfill(J(o.authReply ? o.authReply(b, log) : (b.type === 'auth_check' ? { ok: true, email: 'ivan@test.app', projects: PROJ } : { ok: true, email: 'ivan@test.app', projects: PROJ, session: 'S.NEW', sessionExp: Math.floor(Date.now() / 1000) + 86400 * 14 }))); }
       log.posts.push(b);
       return route.fulfill(J(o.post ? o.post(b, log) : { ok: true, photoUrls: [], audioUrls: [] }));
     });
-    await page.goto('http://localhost:' + srv.address().port + '/?p=001');
+    await page.goto('http://localhost:' + srv.address().port + (o.url || '/?p=001'));
     await page.waitForTimeout(700);
     return { page, log, ctx };
   }
@@ -58,7 +61,7 @@ const ROWS = [
     ok(log.auth.length === 1 && log.auth[0].type === 'auth_login' && log.auth[0].idToken === 'GTOKEN', 'ушёл auth_login с токеном Google');
     ok(!(await overlayOpen(page)), 'экран входа закрылся');
     const st = await page.evaluate(() => JSON.parse(localStorage.getItem('opis_auth_v1')));
-    ok(st && st.session === 'S.NEW' && st.email === 'ivan@test.app' && st.role === 'Редактор', 'пропуск сохранён: ' + JSON.stringify(st));
+    ok(st && st.session === 'S.NEW' && st.email === 'ivan@test.app' && st.projects[0].role === 'Редактор', 'пропуск сохранён: ' + JSON.stringify(st));
     ok(log.gets.length > 0 && log.gets.every(u => /session=S\.NEW/.test(u) && !/idToken/.test(u)), 'чтение идёт с пропуском');
     ok(/ivan/.test(await page.textContent('#userChip')) && /Редактор/.test(await page.textContent('#userChip')), 'метка почты и роли');
     await page.evaluate(() => sendToServer({ type: 'position', pack: '001', posNum: 9, qty: 1, text: 'x', comment: '', photos: [], audioClips: [] }));
@@ -66,7 +69,7 @@ const ROWS = [
     await ctx.close(); }
 
   console.log('L3 почты нет в списке: «Нет доступа», пропуск не сохраняется');
-  { const { page, log, ctx } = await mk({ authReply: b => ({ ok: true, email: 'x@y.com', role: '', noAccess: true }) });
+  { const { page, log, ctx } = await mk({ authReply: b => ({ ok: true, email: 'x@y.com', projects: [], noAccess: true }) });
     await page.waitForSelector('#fakeG');
     await page.evaluate(() => window.__gcb({ credential: 'T' })); await page.waitForTimeout(600);
     ok(await overlayOpen(page) && /Нет доступа/.test(await page.textContent('#authTitle')), 'экран «Нет доступа»');
@@ -110,9 +113,9 @@ const ROWS = [
     await ctx.close(); }
 
   console.log('L6 «нет доступа к проекту» посреди работы → экран «Нет доступа»');
-  { const { page, ctx } = await mk({ auth: {}, post: () => ({ ok: false, code: 'forbidden', error: 'нет доступа к проекту' }) });
+  { const { page, ctx } = await mk({ auth: {}, post: () => ({ ok: false, code: 'forbidden', error: 'нет доступа к проекту' }), authReply: (b, log) => (log.auth.length > 1 ? { ok: true, email: 'ivan@test.app', projects: [], noAccess: true } : { ok: true, email: 'ivan@test.app', projects: [{ code: 'тест', name: 'First Project', role: 'Редактор' }] }) });
     await page.evaluate(() => sendToServer({ type: 'position', pack: '001', posNum: 9, qty: 1, text: 'x', comment: '', photos: [], audioClips: [] }));
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(700);
     ok(await overlayOpen(page) && /Нет доступа/.test(await page.textContent('#authTitle')), 'показан экран');
     await ctx.close(); }
 
@@ -158,15 +161,16 @@ const ROWS = [
     await page.evaluate(() => logout());
     ok(await page.evaluate(() => !!localStorage.getItem('opis_auth_v1')), 'с неотправленным в очереди выйти нельзя');
     await page.evaluate(async () => { for (const it of await dbGetAllPending()) await dbDeletePending(it.id); await updatePendingBadge(); });
-    await page.evaluate(() => logout());
-    ok(await page.evaluate(() => localStorage.getItem('opis_auth_v1')) === null && await overlayOpen(page), 'после выхода пропуск стёрт, показан вход');
+    await Promise.all([page.waitForNavigation().catch(() => {}), page.evaluate(() => logout())]);
+    await page.waitForTimeout(900);
+    ok(await page.evaluate(() => localStorage.getItem('opis_auth_v1')) === null && await overlayOpen(page), 'после выхода пропуск стёрт, страница перезагружена, показан вход');
     await ctx.close(); }
 
   console.log('L11 при запуске с пропуском идёт тихая проверка и продление');
-  { const { page, log, ctx } = await mk({ auth: { role: 'Просмотр' }, authReply: b => ({ ok: true, email: 'ivan@test.app', role: 'Оператор', session: 'S.RENEWED', sessionExp: Math.floor(Date.now() / 1000) + 86400 * 14 }) });
+  { const { page, log, ctx } = await mk({ auth: { role: 'Просмотр' }, authReply: b => ({ ok: true, email: 'ivan@test.app', projects: [{ code: 'тест', name: 'First Project', role: 'Оператор' }], session: 'S.RENEWED', sessionExp: Math.floor(Date.now() / 1000) + 86400 * 14 }) });
     ok(log.auth.length >= 1 && log.auth[0].type === 'auth_check' && log.auth[0].session === 'S.ONE', 'ушёл auth_check с пропуском');
     const st = await page.evaluate(() => JSON.parse(localStorage.getItem('opis_auth_v1')));
-    ok(st.session === 'S.RENEWED' && st.role === 'Оператор', 'пропуск продлён, роль обновилась: ' + JSON.stringify(st));
+    ok(st.session === 'S.RENEWED' && st.projects[0].role === 'Оператор', 'пропуск продлён, роль обновилась: ' + JSON.stringify(st));
     ok(!(await page.evaluate(() => document.body.classList.contains('role-view'))), 'интерфейс перестроился под новую роль');
     await ctx.close(); }
 
@@ -174,6 +178,84 @@ const ROWS = [
   { const { page, ctx } = await mk({ auth: {}, authAbort: true });
     ok(!(await overlayOpen(page)), 'экран входа не мешает');
     await ctx.close(); }
+
+  const TWO = [{ code: 'тест', name: 'First Project', role: 'Оператор' }, { code: 'D33', name: 'Optimus Horsens', role: 'Просмотр' }];
+  const urlProject = u => decodeURIComponent((u.match(/[?&]project=([^&]*)/) || [])[1] || '');
+
+  console.log('M1 вход с несколькими проектами: выбор проекта, до выбора данные не читаются');
+  { const { page, log, ctx } = await mk({ projects: TWO });
+    await page.waitForSelector('#fakeG');
+    await page.evaluate(() => window.__gcb({ credential: 'T' })); await page.waitForTimeout(800);
+    ok(await overlayOpen(page) && /Проект/.test(await page.textContent('#authTitle')), 'показан выбор проекта');
+    const items = await page.evaluate(() => [...document.querySelectorAll('#authList .auth-proj')].map(b => b.textContent));
+    ok(items.length === 2 && /First Project/.test(items[0]) && /Оператор/.test(items[0]) && /Optimus Horsens/.test(items[1]) && /Просмотр/.test(items[1]), 'проекты с ролями: ' + JSON.stringify(items));
+    ok(log.gets.length === 0, 'пока проект не выбран, данные не читаются');
+    await page.click('#authList .auth-proj:nth-child(2)'); await page.waitForTimeout(900);
+    ok(!(await overlayOpen(page)), 'выбор закрылся');
+    ok(log.gets.length > 0 && log.gets.every(u => urlProject(u) === 'D33'), 'чтение идёт в выбранный проект D33: ' + JSON.stringify(log.gets.map(urlProject)));
+    ok(await page.evaluate(() => localStorage.getItem('opis_project_v1')) === 'D33', 'выбор запомнен');
+    ok(/Optimus Horsens/.test(await page.textContent('#projectBar')), 'крупная метка проекта в шапке');
+    ok(await page.evaluate(() => document.body.classList.contains('role-view')), 'роль берётся из выбранного проекта (Просмотр)');
+    await ctx.close(); }
+
+  console.log('M2 один проект — выбор пропускается');
+  { const { page, log, ctx } = await mk({});
+    await page.waitForSelector('#fakeG');
+    await page.evaluate(() => window.__gcb({ credential: 'T' })); await page.waitForTimeout(800);
+    ok(!(await overlayOpen(page)) && log.gets.length > 0 && urlProject(log.gets[0]) === 'тест', 'сразу открыт единственный проект'); await ctx.close(); }
+
+  console.log('M3 смена проекта из шапки; запросы несут проект');
+  { const { page, log, ctx } = await mk({ auth: { role: 'Оператор' }, projects: TWO, choice: 'тест' });
+    ok(/First Project/.test(await page.textContent('#projectBar')) && /сменить/.test(await page.textContent('#projectBar')), 'метка проекта со словом «сменить»');
+    await page.evaluate(() => sendToServer({ type: 'position', pack: '001', posNum: 9, qty: 1, text: 'x', comment: '', photos: [], audioClips: [] }));
+    ok(log.posts.length === 1 && log.posts[0].project === 'тест', 'запись несёт проект: ' + log.posts[0].project);
+    await page.click('#projectBar'); await page.waitForTimeout(200);
+    const btns = await page.evaluate(() => [...document.querySelectorAll('#authBtns button')].map(b => b.textContent));
+    ok(btns.includes('Сменить проект') && btns.includes('Выйти'), 'в окне есть «Сменить проект»: ' + btns);
+    await page.evaluate(() => [...document.querySelectorAll('#authBtns button')].find(b => b.textContent === 'Сменить проект').click());
+    await page.waitForTimeout(200);
+    await Promise.all([page.waitForNavigation().catch(() => {}), page.click('#authList .auth-proj:nth-child(2)')]);
+    await page.waitForTimeout(900);
+    ok(await page.evaluate(() => localStorage.getItem('opis_project_v1')) === 'D33', 'после смены проект D33');
+    ok(urlProject(log.gets[log.gets.length - 1]) === 'D33', 'данные D33 запрошены');
+    ok(await page.evaluate(() => document.body.classList.contains('role-view')), 'в D33 роль Просмотр — интерфейс перестроился');
+    await ctx.close(); }
+
+  console.log('M4 запись в очереди уходит в свой проект, даже если выбран другой');
+  { const { page, log, ctx } = await mk({ auth: {}, projects: TWO, choice: 'D33' });
+    await page.evaluate(() => dbAddPending({ type: 'position', project: 'тест', pack: '001', posNum: 5, qty: 1, text: 'старая', comment: '', photos: [], photoIds: [], audioClips: [] }));
+    await page.evaluate(() => retryPendingSaves()); await page.waitForTimeout(700);
+    ok(log.posts.some(b => b.posNum === 5 && b.project === 'тест'), 'ушла с проектом «тест»: ' + JSON.stringify(log.posts.map(b => b.project)));
+    await ctx.close(); }
+
+  console.log('M5 сервер: проект не выбран/неизвестен → выбор проекта заново');
+  { let first = true;
+    const { page, ctx } = await mk({ auth: {}, projects: TWO, choice: 'тест', get: () => { if (first) { first = false; return { ok: false, code: 'project', error: 'не выбран проект', positions: [] }; } return { positions: ROWS }; } });
+    await page.waitForTimeout(900);
+    ok(await overlayOpen(page) && /Проект/.test(await page.textContent('#authTitle')), 'показан выбор проекта'); await ctx.close(); }
+
+  console.log('M6 QR-ссылка с проектом (&j=) открывает нужный проект без вопросов');
+  { const { page, log, ctx } = await mk({ auth: {}, projects: TWO, choice: 'тест', url: '/?p=001&j=D33' });
+    ok(await page.evaluate(() => localStorage.getItem('opis_project_v1')) === 'D33' && !(await overlayOpen(page)), 'открыт D33');
+    ok(log.gets.length > 0 && urlProject(log.gets[0]) === 'D33', 'данные D33');
+    await ctx.close(); }
+
+  console.log('M7 у человека убрали доступ к выбранному проекту');
+  { const { page, ctx } = await mk({ auth: {}, projects: TWO, choice: 'D33', authReply: () => ({ ok: true, email: 'ivan@test.app', projects: [TWO[0]] }) });
+    await page.waitForTimeout(1200);
+    ok(await page.evaluate(() => localStorage.getItem('opis_project_v1')) === 'тест', 'переключило на оставшийся проект'); await ctx.close(); }
+
+  console.log('M8 старый пропуск v82 без списка проектов: список подтягивается при запуске');
+  { const { page, log, ctx } = await mk({ auth: { projects: [] }, choice: '', projects: TWO, authReply: () => ({ ok: true, email: 'ivan@test.app', projects: TWO }) });
+    await page.waitForTimeout(900);
+    ok(log.auth.length >= 1, 'ушёл auth_check');
+    ok(await overlayOpen(page) && /Проект/.test(await page.textContent('#authTitle')), 'показан выбор из двух проектов'); await ctx.close(); }
+
+  console.log('M9 у вошедшего нет ни одного проекта');
+  { const { page, ctx } = await mk({ authReply: () => ({ ok: true, email: 'ivan@test.app', projects: [], noAccess: true }) });
+    await page.waitForSelector('#fakeG');
+    await page.evaluate(() => window.__gcb({ credential: 'T' })); await page.waitForTimeout(600);
+    ok(/Нет доступа/.test(await page.textContent('#authTitle')), 'экран «Нет доступа»'); await ctx.close(); }
 
   await browser.close(); srv.close();
   console.log(fails ? ('\nПРОВАЛЕНО: ' + fails) : '\nВСЕ ТЕСТЫ ПРОШЛИ'); process.exit(fails ? 1 : 0);

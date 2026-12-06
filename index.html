@@ -272,6 +272,12 @@
   .auth-text{font-size:14.5px; line-height:1.45; color:var(--ink); margin-bottom:16px; word-break:break-word;}
   #authGbtn{display:flex; justify-content:center; min-height:44px; margin-bottom:10px;}
   .auth-card button{width:100%; margin-top:8px; padding:12px; font-size:16px; border-radius:10px;}
+  .auth-card button.auth-proj{display:flex; justify-content:space-between; align-items:center; gap:10px; background:#F3EFE6; border:1px solid var(--line); color:var(--ink); font-weight:700; text-align:left;}
+  .auth-card button.auth-proj .r{font-size:12px; font-weight:600; color:#8A4A17; white-space:nowrap;}
+  #projectBar{align-items:center; gap:10px; padding:7px 16px; background:#1F3A5F; color:#fff; font-size:15px; font-weight:800;}
+  #projectBar .pb-label{font-size:10.5px; font-weight:700; letter-spacing:.08em; opacity:.7;}
+  #projectBarName{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  #projectBarHint{font-size:11.5px; font-weight:600; opacity:.75;}
   #userChip{position:fixed; bottom:14px; left:12px; background:#fff; color:#333; border:1px solid var(--line); font-size:11px; padding:3px 9px; border-radius:6px; z-index:100; opacity:.9; max-width:60vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:none; padding:7px 11px; font-size:12px; box-shadow:0 1px 4px rgba(0,0,0,.15); font-family:var(--sans);}
   body.role-view .fab,
   body.role-view #addPackPhotoBtn, body.role-view #addPackLibBtn,
@@ -291,8 +297,8 @@
   <div class="auth-title" id="authTitle"></div>
   <div class="auth-text" id="authText"></div>
   <div id="authGbtn"></div>
-  <button class="btn-primary" id="authBtn1" style="display:none"></button>
-  <button class="btn-secondary" id="authBtn2" style="display:none"></button>
+  <div id="authList"></div>
+  <div id="authBtns"></div>
 </div></div>
 <div id="app">
 
@@ -310,6 +316,7 @@
     </button>
   </div>
 
+  <div id="projectBar" onclick="showAccount()" style="display:none"><span class="pb-label">ПРОЕКТ</span><span id="projectBarName"></span><span id="projectBarHint"></span></div>
   <button class="pending-badge" id="pendingBadge" onclick="retryPendingSaves()"></button>
 
   <div class="section-label">Фото пачки целиком</div>
@@ -467,7 +474,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v82';
+const APP_VERSION = 'v83';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -502,12 +509,12 @@ const VIEW_STATE_KEY = 'opis_last_view';
 // загрузке с сервера и не переживает обновление страницы).
 function saveViewState(posNum){
   try{
-    localStorage.setItem(VIEW_STATE_KEY, JSON.stringify({ pack: currentPackNum, posNum: posNum ?? null }));
+    localStorage.setItem(VIEW_STATE_KEY + ':' + currentProject, JSON.stringify({ pack: currentPackNum, posNum: posNum ?? null }));
   } catch(e){ /* localStorage недоступен (приватный режим и т.п.) — просто не запоминаем */ }
 }
 function loadViewState(){
   try{
-    const raw = localStorage.getItem(VIEW_STATE_KEY);
+    const raw = localStorage.getItem(VIEW_STATE_KEY + ':' + currentProject);
     return raw ? JSON.parse(raw) : null;
   } catch(e){ return null; }
 }
@@ -556,22 +563,40 @@ function onPackPhotoUploaded(packNum, dataUrl, serverUrl){
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyph9mWX7eqImQWwJWdaQVyFCZQ4VkPS5wUO7kCfTFTE6NIlmXsRqgdxL01Mu49hI2a4g/exec';
 let knownTexts = [];
 
-// ---------- v82: вход через Google и роли ----------
+// ---------- v82/v83: вход через Google, проекты и роли ----------
 // Приложение один раз обменивает вход Google на собственный пропуск скрипта (14 дней, продлевается сам)
 // и дальше шлёт только его. Без пропуска ни один запрос на сервер не уходит; очередь неотправленного ждёт входа.
+// v83: проектов несколько. Роль у человека своя в каждом проекте; выбранный проект уходит с каждым запросом.
 const GOOGLE_CLIENT_ID = '405482906699-mi9cp7c36qgi5vemsrgg4886goisapls.apps.googleusercontent.com';
 const AUTH_KEY = 'opis_auth_v1';
+const PROJECT_KEY = 'opis_project_v1';
 function loadAuth(){
-  try{ const o = JSON.parse(localStorage.getItem(AUTH_KEY)); return (o && o.session && o.email) ? o : null; }catch(e){ return null; }
+  try{
+    const o = JSON.parse(localStorage.getItem(AUTH_KEY));
+    if(!(o && o.session && o.email)) return null;
+    if(!Array.isArray(o.projects)) o.projects = [];
+    return o;
+  }catch(e){ return null; }
 }
-let auth = loadAuth(); // { session, exp, email, role }
+let auth = loadAuth(); // { session, exp, email, projects:[{code,name,role}] }
+function loadProjectChoice(){ try{ return localStorage.getItem(PROJECT_KEY) || ''; }catch(e){ return ''; } }
+let currentProject = loadProjectChoice();
 function saveAuth(o){
   auth = o;
   try{ if(o) localStorage.setItem(AUTH_KEY, JSON.stringify(o)); else localStorage.removeItem(AUTH_KEY); }catch(e){}
   applyRole();
 }
+function setProjectChoice(code){
+  currentProject = code || '';
+  try{ if(code) localStorage.setItem(PROJECT_KEY, code); else localStorage.removeItem(PROJECT_KEY); }catch(e){}
+}
+function projectInfo(code){
+  const c = String(code === undefined ? currentProject : code).toLowerCase();
+  return (auth && auth.projects || []).find(p => String(p.code).toLowerCase() === c) || null;
+}
 function myEmail(){ return auth ? String(auth.email || '').toLowerCase() : ''; }
-function myRank(){ return !auth ? 0 : (auth.role === 'Редактор' ? 3 : (auth.role === 'Оператор' ? 2 : (auth.role === 'Просмотр' ? 1 : 0))); }
+function myRole(){ const p = projectInfo(); return p ? p.role : ''; }
+function myRank(){ const r = myRole(); return r === 'Редактор' ? 3 : (r === 'Оператор' ? 2 : (r === 'Просмотр' ? 1 : 0)); }
 // Своя ли позиция: Редактор — любая; остальные — созданная ими. Только что созданная здесь (ещё без автора с сервера) — своя.
 function isOwnPos(p){
   if(myRank() >= 3) return true;
@@ -580,28 +605,38 @@ function isOwnPos(p){
   return !p.fromServer;
 }
 function canEditPos(p){ return myRank() >= 2 && isOwnPos(p); }
-function authBody(obj){ return (auth && auth.session) ? Object.assign({}, obj, { session: auth.session }) : obj; }
-function authUrl(){ return (auth && auth.session) ? APPS_SCRIPT_URL + '?session=' + encodeURIComponent(auth.session) : APPS_SCRIPT_URL; }
+function authBody(obj){ return (auth && auth.session) ? Object.assign({}, obj, { session: auth.session, project: obj.project || currentProject }) : obj; }
+function authUrl(){
+  if(!(auth && auth.session)) return APPS_SCRIPT_URL;
+  return APPS_SCRIPT_URL + '?session=' + encodeURIComponent(auth.session) + '&project=' + encodeURIComponent(currentProject || '');
+}
 
 function applyRole(){
-  document.body.classList.toggle('role-view', !!auth && myRank() === 1);
+  document.body.classList.toggle('role-view', !!auth && !!projectInfo() && myRank() === 1);
   const chip = document.getElementById('userChip');
   if(chip){
     chip.style.display = auth ? 'block' : 'none';
-    chip.textContent = auth ? (String(auth.email).split('@')[0] + ' · ' + (auth.role || '—')) : '';
+    chip.textContent = auth ? (String(auth.email).split('@')[0] + ' · ' + (myRole() || '—')) : '';
+  }
+  const bar = document.getElementById('projectBar');
+  if(bar){
+    const pi = auth ? projectInfo() : null;
+    bar.style.display = pi ? 'flex' : 'none';
+    document.getElementById('projectBarName').textContent = pi ? pi.name : '';
+    document.getElementById('projectBarHint').textContent = pi && auth.projects.length > 1 ? 'сменить ▾' : '';
   }
 }
 
 let gisReady = false;
+// o: { title, text, google:bool, list:[{label,sub,fn}], buttons:[{label,fn,primary}] }
 function showAuthOverlay(o){
   document.getElementById('authTitle').textContent = o.title || '';
   document.getElementById('authText').textContent = o.text || '';
   const g = document.getElementById('authGbtn'); g.innerHTML = ''; g.style.display = o.google ? 'flex' : 'none';
-  [['authBtn1', o.btn1], ['authBtn2', o.btn2]].forEach(([id, b]) => {
-    const el = document.getElementById(id);
-    el.style.display = b ? 'block' : 'none';
-    if(b){ el.textContent = b.label; el.onclick = b.fn; }
-  });
+  const fill = (id, items, mk) => { const box = document.getElementById(id); box.innerHTML = ''; (items || []).forEach(it => box.appendChild(mk(it))); };
+  fill('authList', o.list, it => { const b = document.createElement('button'); b.className = 'auth-proj'; b.onclick = it.fn;
+    b.innerHTML = '<span class="n"></span><span class="r"></span>'; b.querySelector('.n').textContent = it.label; b.querySelector('.r').textContent = it.sub || ''; return b; });
+  fill('authBtns', o.buttons, it => { const b = document.createElement('button'); b.className = it.primary ? 'btn-primary' : 'btn-secondary'; b.textContent = it.label; b.onclick = it.fn; return b; });
   document.getElementById('authOverlay').classList.add('open');
   if(o.google) renderGoogleButton();
 }
@@ -626,17 +661,27 @@ function showLogin(text){
   showAuthOverlay({ title:'Вход', text: text || 'Войди своей почтой Google. Доступ выдаёт владелец.', google:true });
 }
 function showNoAccess(email){
-  showAuthOverlay({ title:'Нет доступа', text:'Почты ' + email + ' нет в списке доступа. Напиши владельцу, чтобы он тебя внёс, или войди другой почтой.', google:true });
+  showAuthOverlay({ title:'Нет доступа', text:'Почты ' + email + ' нет в списке доступа ни одного проекта. Напиши владельцу, чтобы он тебя внёс, или войди другой почтой.', google:true });
+}
+// Выбор проекта: список доступных проектов с ролью в каждом.
+function showProjectPicker(text){
+  const list = (auth && auth.projects || []).map(p => ({ label: p.name, sub: p.role, fn: () => selectProject(p.code) }));
+  showAuthOverlay({ title:'Проект', text: text || 'Выбери проект, с которым работаешь.', list: list,
+    buttons: appStarted && projectInfo() ? [{ label:'Отмена', fn: hideAuthOverlay }] : [] });
 }
 function showAccount(){
   if(!auth) return;
-  showAuthOverlay({ title: auth.email, text: 'Роль: ' + (auth.role || '—'),
-    btn1: { label:'Закрыть', fn: hideAuthOverlay }, btn2: { label:'Выйти', fn: logout } });
+  const b = [];
+  if((auth.projects || []).length > 1) b.push({ label:'Сменить проект', primary:true, fn: () => showProjectPicker() });
+  b.push({ label:'Закрыть', fn: hideAuthOverlay }, { label:'Выйти', fn: logout });
+  showAuthOverlay({ title: auth.email, text: (projectInfo() ? ('Проект: ' + projectInfo().name + '. ') : '') + 'Роль: ' + (myRole() || '—'), buttons: b });
 }
 function logout(){
   if(typeof pendingCount === 'number' && pendingCount > 0){ showToast('Сначала дождись отправки: в очереди ' + pendingCount); return; }
   saveAuth(null);
+  setProjectChoice('');
   try{ google.accounts.id.disableAutoSelect(); }catch(e){}
+  if(appStarted){ location.href = location.pathname; return; } // чистое состояние для следующего человека
   showLogin();
 }
 // Сервер не узнал пропуск (просрочен, подделан, отозван): стираем его и просим войти. Очередь неотправленного остаётся.
@@ -647,7 +692,32 @@ function onAuthLost(){
 function onNoAccess(){
   const em = auth ? auth.email : '';
   saveAuth(null);
+  setProjectChoice('');
   showNoAccess(em);
+}
+// Проект выбран: запоминаем. Если приложение уже работало с другим — перезагружаем страницу, чтобы не осталось данных чужого проекта.
+function selectProject(code){
+  const changed = String(code).toLowerCase() !== String(currentProject).toLowerCase();
+  setProjectChoice(code);
+  hideAuthOverlay();
+  applyRole();
+  if(appStarted && changed){ location.href = location.pathname; return; }
+  afterLogin();
+}
+// После входа или проверки: решить, какой проект открыть. true — проект известен, можно работать.
+let qrProjectApplied = false;
+function chooseProject(fresh){
+  const projs = (auth && auth.projects) || [];
+  if(!projs.length){ onNoAccess(); return false; }
+  if(!qrProjectApplied){ // ссылка из QR (&j=...) — явное желание попасть именно в этот проект; действует один раз
+    qrProjectApplied = true;
+    const j = new URLSearchParams(window.location.search).get('j');
+    if(j && projectInfo(j)){ setProjectChoice(projectInfo(j).code); return true; }
+  }
+  if(projs.length === 1){ setProjectChoice(projs[0].code); return true; }
+  if(!fresh && projectInfo()) return true; // продолжаем в прежнем проекте
+  showProjectPicker();
+  return false;
 }
 async function onGoogleCredential(resp){
   document.getElementById('authText').textContent = 'Проверяю…';
@@ -656,33 +726,41 @@ async function onGoogleCredential(resp){
     const d = await r.json();
     if(!d.ok){ showLogin('Не получилось войти: ' + (d.error || 'ошибка') + '. Попробуй ещё раз.'); return; }
     if(d.noAccess || !d.session){ showNoAccess(d.email); return; }
-    saveAuth({ session: d.session, exp: d.sessionExp, email: d.email, role: d.role });
+    saveAuth({ session: d.session, exp: d.sessionExp, email: d.email, projects: d.projects || [] });
     hideAuthOverlay();
-    await afterLogin();
+    if(chooseProject(true)) await afterLogin();
   }catch(e){
     showLogin('Нет связи с сервером. Попробуй ещё раз.');
   }
 }
 let appStarted = false;
 async function afterLogin(){
+  applyRole();
   if(!appStarted){ await startApp(); }
   else { retryPendingSaves(); backgroundSync(); }
 }
 let lastAuthCheck = 0;
-async function authCheck(){
-  if(!auth || !auth.session || !navigator.onLine) return;
-  if(Date.now() - lastAuthCheck < 60000) return;
+// Тихая проверка: роль и список проектов могли поменяться, пропуск заодно продлевается.
+async function authCheck(force){
+  if(!auth || !auth.session || !navigator.onLine) return false;
+  if(!force && Date.now() - lastAuthCheck < 60000) return false;
   lastAuthCheck = Date.now();
   try{
-    const r = await fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'auth_check', session: auth.session }) });
+    const r = await fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'auth_check', session: auth.session, project: currentProject }) });
     const d = await r.json();
     if(d.ok){
-      if(d.noAccess){ onNoAccess(); return; }
-      const roleChanged = d.role !== auth.role;
-      saveAuth({ session: d.session || auth.session, exp: d.sessionExp || auth.exp, email: d.email, role: d.role });
-      if(roleChanged){ render(); }
+      if(d.noAccess){ onNoAccess(); return false; }
+      const before = myRole();
+      saveAuth({ session: d.session || auth.session, exp: d.sessionExp || auth.exp, email: d.email, projects: d.projects || [] });
+      if(currentProject && !projectInfo()){ // доступ к выбранному проекту пропал
+        setProjectChoice('');
+        if(appStarted){ location.href = location.pathname; return false; }
+      }
+      if(appStarted && before !== myRole()) render();
+      return true;
     } else if(d.code === 'auth'){ onAuthLost(); }
   }catch(e){ /* нет связи — не страшно, проверим позже */ }
+  return false;
 }
 setInterval(authCheck, 10 * 60 * 1000);
 window.addEventListener('online', () => { lastAuthCheck = 0; authCheck(); });
@@ -692,8 +770,13 @@ document.addEventListener('visibilitychange', () => { if(!document.hidden) authC
 function handleAuthReply(data){
   if(!data || data.ok !== false) return false;
   if(data.code === 'auth'){ onAuthLost(); return true; }
+  if(data.code === 'project'){ // проект не выбран или такого нет: перечитываем список и просим выбрать
+    setProjectChoice('');
+    authCheck(true).then(() => { if(auth && !authOverlayOpen()) chooseProject(false); });
+    return true;
+  }
   if(data.code === 'forbidden'){
-    if(/нет доступа к проекту/.test(data.error || '')) onNoAccess();
+    if(/нет доступа к проекту/.test(data.error || '')){ lastAuthCheck = 0; authCheck(true); } // возможно, убрали только из этого проекта
     return true;
   }
   return false;
@@ -870,6 +953,7 @@ async function doSend(payload){
 // отправкой проверяем, что запись ещё на месте: пока она ждала своей очереди, более свежее
 // сохранение той же позиции могло уже пройти и убрать её — тогда старую слать нельзя.
 function sendToServer(payload, queueId){
+  if(!payload.project) payload.project = currentProject; // проект запроса фиксируем сразу: повтор из очереди пойдёт именно в него
   inflightSends++;
   const run = async () => {
     try{
@@ -1893,7 +1977,7 @@ function updatePackQrBlock(){
     return;
   }
   const base = window.location.origin + window.location.pathname;
-  const target = base + '?p=' + encodeURIComponent(currentPackNum);
+  const target = base + '?p=' + encodeURIComponent(currentPackNum) + '&j=' + encodeURIComponent(currentProject);
   document.getElementById('packQrImg').src = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&ecc=L&data=' + encodeURIComponent(target);
   block.style.display = 'flex';
 }
@@ -1909,7 +1993,7 @@ function updateQrBlock(posNum){
   // ссылка становится намного длиннее, чем нужно, и QR-код вынужден рисовать мелкое зерно,
   // чтобы вместить лишние символы. Короткая ссылка — код с крупными, редкими ячейками.
   const base = window.location.origin + window.location.pathname;
-  const target = base + '?p=' + encodeURIComponent(currentPackNum) + '&n=' + encodeURIComponent(posNum);
+  const target = base + '?p=' + encodeURIComponent(currentPackNum) + '&n=' + encodeURIComponent(posNum) + '&j=' + encodeURIComponent(currentProject);
   document.getElementById('qrImg').src = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&ecc=L&data=' + encodeURIComponent(target);
   block.style.display = 'flex';
 }
@@ -2450,6 +2534,8 @@ async function init(){
   await updatePendingBadge();
   applyRole();
   if(!auth){ showLogin(); return; } // без входа приложение не открывается; после входа вызовется startApp()
+  if(!auth.projects.length && navigator.onLine){ await authCheck(true); if(!auth) return; } // старый пропуск без списка проектов
+  if(!chooseProject(false)) return; // если проект не выбран — показан выбор, дальше startApp() вызовется из selectProject
   authCheck();
   await startApp();
 }

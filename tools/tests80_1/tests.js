@@ -80,13 +80,13 @@ console.log('T9 блокировки и ключи не залипают');
 { const env = makeEnv(path);
   env.post(mkPos('008', 2, [1])); env.post({ type: 'pack_comment', pack: '008', comment: 'x' }); env.post({ type: 'delete_position', pack: '008', posNum: 2 });
   check('общая блокировка отпущена', env.state.locksHeld === 0);
-  check('ключи занятости очищены', Object.keys(env.cache).length === 0, JSON.stringify(Object.keys(env.cache))); }
+  check('ключи занятости очищены', Object.keys(env.cache).filter(k => !/^(prj|acl):/.test(k)).length === 0, JSON.stringify(Object.keys(env.cache))); }
 
 console.log('T10 не дождались блокировки: ошибка, а не поломка; потом повтор проходит');
 { const env = makeEnv(path); env.state.locksHeld = 1; // кто-то держит блокировку
   const r = env.post(mkPos('008', 2, [1])); check('ответ — ошибка', r.ok === false, JSON.stringify(r));
   env.state.locksHeld = 0;
-  check('ключ занятости освобождён', Object.keys(env.cache).length === 0, JSON.stringify(Object.keys(env.cache)));
+  check('ключ занятости освобождён', Object.keys(env.cache).filter(k => !/^(prj|acl):/.test(k)).length === 0, JSON.stringify(Object.keys(env.cache)));
   const r2 = env.post(mkPos('008', 2, [1])); check('повтор прошёл', r2.ok && posRows(env).length === 1); }
 
 console.log('\nИтого: ' + pass + ' прошло, ' + fail + ' не прошло — ' + label);

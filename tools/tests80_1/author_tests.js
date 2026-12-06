@@ -12,8 +12,8 @@ const setup = (transform) => {
   const owner = env.mkToken('owner@test.app');
   env.post(pos(owner, '008', 99)); // создаёт таблицу доступа
   const acc = env.adminAccess().rows;
-  acc.push(['alice@test.app', 'Оператор', '*', ''], ['bob@test.app', 'Оператор', '*', ''], ['view@test.app', 'Просмотр', '*', '']);
-  delete env.cache['acl:v1'];
+  acc.push(['alice@test.app', 'Оператор', 'тест', ''], ['bob@test.app', 'Оператор', 'тест', ''], ['view@test.app', 'Просмотр', 'тест', '']);
+  (delete env.cache['acl:v2'], delete env.cache['prj:v1']);
   return { env, owner, alice: env.mkToken('alice@test.app'), bob: env.mkToken('bob@test.app'), view: env.mkToken('view@test.app') };
 };
 const filesCount = env => Object.keys(env.allFiles).length;

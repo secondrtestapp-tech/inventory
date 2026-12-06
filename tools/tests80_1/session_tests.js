@@ -6,7 +6,7 @@ function check(name, cond, extra) { if (cond) { pass++; console.log('  ok   ' + 
 const D = n => 'data:image/jpeg;base64,' + Buffer.from('photo-' + n).toString('base64');
 const pos = (a, pack, num) => Object.assign({ type: 'position', pack, posNum: num, qty: 1, text: 'деталь', comment: '', photos: [D(num)], photoIds: ['id' + num], audioClips: [] }, a);
 const on = src => src.replace('const AUTH_REQUIRED = false;', 'const AUTH_REQUIRED = true;');
-const addAccess = (env, email, role) => { env.adminAccess().rows.push([email, role, '*', '']); delete env.cache['acl:v1']; };
+const addAccess = (env, email, role) => { env.adminAccess().rows.push([email, role, 'тест', '']); (delete env.cache['acl:v2'], delete env.cache['prj:v1']); };
 const DAY = 86400 * 1000;
 
 console.log('S1 вход: auth_login выдаёт пропуск, дальше работаем только с ним');
@@ -60,8 +60,8 @@ console.log('S4 права смотрятся на каждый запрос; о
   const l = env.post({ type: 'auth_login', idToken: env.mkToken('ivan@x.com') });
   check('оператор вошёл', l.ok && l.role === 'Оператор' && l.session);
   check('оператор пишет', env.post(pos({ session: l.session }, '008', 1)).ok);
-  env.cache['acl:v1'] && delete env.cache['acl:v1'];
-  env.adminAccess().rows.splice(2); delete env.cache['acl:v1'];
+  (delete env.cache['acl:v2'], delete env.cache['prj:v1']);
+  env.adminAccess().rows.splice(2); (delete env.cache['acl:v2'], delete env.cache['prj:v1']);
   let r = env.post(pos({ session: l.session }, '008', 2));
   check('убрали из таблицы → пропуск без прав', !r.ok && r.code === 'forbidden', JSON.stringify(r));
   let g = env.get({ session: l.session }); check('и читать нельзя', !g.ok && g.code === 'forbidden');

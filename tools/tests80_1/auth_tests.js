@@ -8,12 +8,12 @@ const pos = (tok, pack, num, extra) => Object.assign({ type: 'position', pack, p
 const on = src => src.replace('const AUTH_REQUIRED = false;', 'const AUTH_REQUIRED = true;');
 const posRows = env => env.getSheet('positions').rows.slice(1).filter(r => r[1] !== undefined);
 const logRows = env => env.getSheet('лог').rows.slice(1);
-const addAccess = (env, email, role, projects) => { env.adminAccess().rows.push([email, role, projects, '']); env.cache['acl:v1'] && delete env.cache['acl:v1']; };
+const addAccess = (env, email, role, projects) => { env.adminAccess().rows.push([email, role, projects, '']); (delete env.cache['acl:v2'], delete env.cache['prj:v1']); };
 
 console.log('A1 переключатель выключен: без входа всё работает как раньше');
 { const env = makeEnv(path); const r = env.post(pos(undefined, '008', 1));
   check('позиция сохранилась без входа', r.ok && posRows(env).length === 1, JSON.stringify(r));
-  check('таблица доступа не создавалась', env.state.adminCreated === 0);
+  check('таблица доступа и проектов создалась сама (с v86 в ней лежит список проектов)', env.state.adminCreated === 1);
   const g = env.get({}); check('чтение без входа работает', Array.isArray(g.positions)); }
 
 console.log('A2 переключатель выключен, но вход есть: почта пишется в лог, таблица доступа создаётся');
@@ -85,7 +85,7 @@ console.log('A7 плохие токены');
 
 console.log('A8 почта без учёта регистра, пробелы в списке');
 { const env = makeEnv(path, { transform: on }); const owner = env.mkToken('owner@test.app'); env.post(pos(owner, '008', 1));
-  addAccess(env, '  Oper@Gmail.com ', ' оператор ', ' * ');
+  addAccess(env, '  Oper@Gmail.com ', ' оператор ', ' тест ');
   const o = env.mkToken('oper@gmail.com'); const r = env.post(pos(o, '008', 2)); check('вход по почте из списка в другом регистре', r.ok, JSON.stringify(r)); }
 
 console.log('A9 строка в списке с пустым проектом или неизвестной ролью не даёт доступ');
@@ -113,7 +113,7 @@ console.log('A12 самовосстановление: потеряно свой
   env.post(pos(t, '008', 1));
   const first = env.props.ADMIN_SHEET_ID;
   env.ctx.SpreadsheetApp.create('Опись — доступ и проекты (тест)'); env.ctx.SpreadsheetApp.create('Опись — доступ и проекты (тест)');
-  delete env.props.ADMIN_SHEET_ID; delete env.cache['acl:v1'];
+  delete env.props.ADMIN_SHEET_ID; (delete env.cache['acl:v2'], delete env.cache['prj:v1']);
   const r = env.post(pos(t, '008', 2));
   check('взята самая ранняя, свойство восстановлено', env.props.ADMIN_SHEET_ID === first && r.ok, env.props.ADMIN_SHEET_ID + ' vs ' + first);
   check('новая таблица не создавалась (всего 3 — две созданы тестом)', env.state.adminCreated === 3, 'создано ' + env.state.adminCreated); }
@@ -121,7 +121,7 @@ console.log('A12 самовосстановление: потеряно свой
 console.log('A13 пустой список доступа: владелец возвращается, остальные без доступа');
 { const env = makeEnv(path, { transform: on, ownerEmpty: true }); const t = env.mkToken('secondr.test.app@gmail.com'); const x = env.mkToken('x@test.app');
   env.post(pos(t, '008', 1));
-  env.adminAccess().rows.splice(1); delete env.cache['acl:v1'];
+  env.adminAccess().rows.splice(1); (delete env.cache['acl:v2'], delete env.cache['prj:v1']);
   check('пустой список → владелец снова вписан и принят', env.post(pos(t, '008', 2)).ok && env.adminAccess().rows.length === 2);
   check('чужой без доступа', !env.post(pos(x, '008', 3)).ok); }
 
