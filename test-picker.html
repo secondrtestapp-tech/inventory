@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Проверка меню выбора файла</title>
+<style>
+  body{font:16px -apple-system,system-ui,sans-serif; margin:0; padding:16px; background:#f2f0e8; color:#222;}
+  h1{font-size:18px; margin:0 0 6px;}
+  p{margin:0 0 12px; color:#555; font-size:14px;}
+  button{display:block; width:100%; text-align:left; padding:14px; margin:0 0 10px; border-radius:12px; border:2px dashed #b9b3a0; background:#fff; font:inherit;}
+  button b{display:block; font-size:17px;}
+  button span{color:#666; font-size:13px;}
+  #log{white-space:pre-wrap; background:#fff; border-radius:12px; padding:12px; font:13px ui-monospace,Menlo,monospace; min-height:80px;}
+</style>
+</head>
+<body>
+<h1>Проверка меню выбора</h1>
+<p>Нажми кнопку, сделай скриншот меню, потом отмени или выбери файл. Внизу появится имя и тип выбранного файла.</p>
+
+<button onclick="go('A')"><b>A</b><span>accept = image/*,video/* (как сейчас в приложении)</span></button>
+<button onclick="go('B')"><b>B</b><span>accept = video/* (только видео)</span></button>
+<button onclick="go('C')"><b>C</b><span>accept = .mov,.mp4,.m4v,.jpg,.jpeg,.heic,.png (по расширениям)</span></button>
+<button onclick="go('D')"><b>D</b><span>accept = video/quicktime,video/mp4,image/jpeg,image/heic</span></button>
+<button onclick="go('E')"><b>E</b><span>accept = public.movie,public.image</span></button>
+<button onclick="go('F')"><b>F</b><span>accept не указан</span></button>
+
+<div id="log">Пока ничего не выбрано.</div>
+
+<input type="file" id="inp" multiple style="display:none">
+<script>
+  const ACC = {
+    A: 'image/*,video/*',
+    B: 'video/*',
+    C: '.mov,.mp4,.m4v,.jpg,.jpeg,.heic,.png',
+    D: 'video/quicktime,video/mp4,image/jpeg,image/heic',
+    E: 'public.movie,public.image',
+    F: null
+  };
+  const inp = document.getElementById('inp'), log = document.getElementById('log');
+  let cur = '';
+  function go(k){
+    cur = k;
+    if(ACC[k] === null) inp.removeAttribute('accept'); else inp.setAttribute('accept', ACC[k]);
+    inp.value = '';
+    inp.click();
+  }
+  inp.addEventListener('change', () => {
+    const fs = Array.from(inp.files || []);
+    if(!fs.length){ log.textContent = 'Вариант ' + cur + ': ничего не выбрано.'; return; }
+    log.textContent = 'Вариант ' + cur + ':\n' + fs.map(f => f.name + '\n  тип: ' + (f.type || '(пусто)') + '\n  размер: ' + (f.size / 1048576).toFixed(1) + ' МБ').join('\n');
+  });
+</script>
+</body>
+</html>
