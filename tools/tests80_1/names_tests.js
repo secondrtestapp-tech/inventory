@@ -17,8 +17,8 @@ console.log('N1 новые файлы получают английские им
   console.log('   ', JSON.stringify(n));
   check('фото позиции', n.includes('pack030_position02_photo01.jpg') && n.includes('pack030_position02_photo02.jpg'));
   check('аудио позиции', n.some(x => /^pack030_position02_audio01\.webm$/.test(x)));
-  check('общее фото пачки', n.includes('pack030_general_photo01.jpg'));
-  check('общее аудио пачки', n.some(x => /^pack030_general_audio01\.webm$/.test(x)));
+  check('общее фото пачки', n.includes('pack030_overall_photo01.jpg'));
+  check('общее аудио пачки', n.some(x => /^pack030_overall_audio01\.webm$/.test(x)));
   check('русских слов в именах нет', !n.some(x => /[а-яё]/i.test(x))); }
 
 console.log('N2 старые русские файлы не переименовываются и занимают свои номера');
