@@ -347,12 +347,10 @@
       <img id="packQrImg" src="" alt="QR-код пачки">
     </div>
     <input type="file" id="packPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addPackPhoto(event)">
-    <input type="file" id="packLibInput" accept="image/*" multiple style="display:none" onchange="addPackPhotosFromLibrary(event)">
+    <input type="file" id="packLibInput" accept="image/*,video/*" multiple style="display:none" onchange="addPackPhotosFromLibrary(event)">
   </div>
   <div class="pack-videos" id="packVideos">
-    <button class="video-add" id="packVideoAddBtn" onclick="pickVideo('overall')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg><span>видео пачки</span></button>
     <div class="notes-clips" id="packVideoList"></div>
-    <input type="file" id="packVideoInput" accept="video/*" style="display:none" onchange="onVideoPicked(event,'overall')">
   </div>
 
   <div class="pack-comment-pad">
@@ -441,12 +439,10 @@
         <img id="qrImg" src="" alt="QR-код позиции">
       </div>
       <input type="file" id="posPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addSheetPhoto(event)">
-      <input type="file" id="posLibInput" accept="image/*" multiple style="display:none" onchange="addSheetPhotosFromLibrary(event)">
+      <input type="file" id="posLibInput" accept="image/*,video/*" multiple style="display:none" onchange="addSheetPhotosFromLibrary(event)">
     </div>
     <div class="video-block" id="sheetVideoBlock">
-      <button class="video-add" id="sheetVideoAddBtn" onclick="pickVideo('position')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg><span>видео</span></button>
       <div class="notes-clips" id="sheetVideoList"></div>
-      <input type="file" id="posVideoInput" accept="video/*" style="display:none" onchange="onVideoPicked(event,'position')">
     </div>
 
     <div class="sheet-actions">
@@ -500,7 +496,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v84.0';
+const APP_VERSION = 'v84.1';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -1742,17 +1738,27 @@ let videoUploadSeq = 0;
 const vDelay = ms => new Promise(r => setTimeout(r, ms));
 const vMB = n => (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + ' МБ';
 
-function pickVideo(kind){
-  if(myRank() < 2) return;
-  if(!auth){ showToast('Нужен вход'); return; }
-  if(!navigator.onLine){ showToast('Видео грузится только при связи'); return; }
-  document.getElementById(kind === 'position' ? 'posVideoInput' : 'packVideoInput').click();
+// видео выбирается той же кнопкой «Медиатека», что и фото: файлы делятся по типу
+function isVideoFile(f){
+  return (f.type && f.type.indexOf('video/') === 0) || (!f.type && /\.(mov|mp4|m4v)$/i.test(f.name || ''));
+}
+function videoGate(){
+  if(myRank() < 2) return false;
+  if(!auth){ showToast('Нужен вход'); return false; }
+  if(!navigator.onLine){ showToast('Видео грузится только при связи'); return false; }
+  return true;
+}
+function startLibraryVideos(videos, kind){
+  if(!videos.length || !videoGate()) return;
+  videos.forEach(f => startVideo(f, kind));
 }
 function onVideoPicked(e, kind){
   const file = e.target.files && e.target.files[0];
   e.target.value = '';
   if(!file) return;
-  if(file.type && file.type.indexOf('video/') !== 0){ showToast('Это не видео'); return; }
+  startVideo(file, kind);
+}
+function startVideo(file, kind){
   const posNum = kind === 'position' ? parseInt(document.getElementById('sheetNum').textContent) : null;
   const u = { id: ++videoUploadSeq, kind, pack: currentPackNum, posNum, file, total: file.size, done: 0, part: 0, url: '', chunk: 8 * 1048576, state: 'run', error: '', fileId: '' };
   videoUploads.push(u);
@@ -1974,14 +1980,17 @@ async function addPackPhoto(e){
 // «Медиатека»: за один раз берём не больше LIB_MAX фото. Окно выбора на iPhone число не
 // ограничивает, поэтому лишние отрезаем здесь и говорим об этом.
 const LIB_MAX = 5;
-function takeLibraryFiles(e){
+function takeLibraryFiles(e, kind){
   const all = Array.from(e.target.files || []);
   e.target.value = ''; // File-объекты в массиве остаются рабочими
-  if(all.length > LIB_MAX) showToast(`Взял первые ${LIB_MAX} из ${all.length}, остальные добавь ещё раз`);
-  return all.slice(0, LIB_MAX);
+  const videos = all.filter(isVideoFile);
+  const photos = all.filter(f => !isVideoFile(f));
+  startLibraryVideos(videos, kind); // видео сразу на загрузку, лимит LIB_MAX только для фото
+  if(photos.length > LIB_MAX) showToast(`Взял первые ${LIB_MAX} из ${photos.length}, остальные добавь ещё раз`);
+  return photos.slice(0, LIB_MAX);
 }
 async function addPackPhotosFromLibrary(e){
-  const files = takeLibraryFiles(e);
+  const files = takeLibraryFiles(e, 'overall');
   if(!files.length) return;
   const packNum = currentPackNum;
   const added = [];
@@ -2539,7 +2548,7 @@ async function addSheetPhoto(e){
   e.target.value = '';
 }
 async function addSheetPhotosFromLibrary(e){
-  const files = takeLibraryFiles(e);
+  const files = takeLibraryFiles(e, 'position');
   for(const file of files){
     sheetPhotos.push(await fileToDataUrl(file));
   }
