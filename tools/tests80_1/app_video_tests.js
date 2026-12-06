@@ -1,4 +1,4 @@
-// Видео у позиции и у пачки в приложении (v84.3+): node app_video_tests.js
+// Видео у позиции и у пачки в приложении (v85.0+): node app_video_tests.js
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs');
 const html = fs.readFileSync('/home/claude/inventory/index.html');
@@ -37,6 +37,7 @@ const ROWS = [
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
       const cr = req.headers()['content-range'] || '';
       log.puts.push(cr);
+      if (up.gone && /^bytes \*\//.test(cr)) { up.gone = false; up.received = 0; return route.fulfill({ status: 404, headers: CORS, body: '' }); }
       if (up.failNext > 0 && /^bytes \d+-/.test(cr)) { up.failNext--; return route.abort('failed'); }
       const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(cr);
       if (m) {
@@ -69,7 +70,7 @@ const ROWS = [
 
   console.log('V1 видео пачки: куски на Диск, подтверждение, ссылка в списке');
   { const { page, log, up, ctx } = await mk({});
-    ok(await page.evaluate(() => APP_VERSION) === 'v84.3', 'версия v84.3');
+    ok(await page.evaluate(() => APP_VERSION) === 'v85.0', 'версия v85.0');
     ok(await vis(page, '#addPackLibBtn') && !(await page.$('#packVideoAddBtn')), 'есть «Медиатека» пачки, отдельной кнопки «видео пачки» нет');
     await page.setInputFiles('#packLibInput', file(20 * MB));
     ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2), 'в списке пачки две ссылки (старая + новая)');
@@ -239,6 +240,75 @@ const ROWS = [
     await page.setInputFiles('#posLibInput', [{ name: 'a.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('x') }]);
     await page.waitForTimeout(400);
     ok(await page.evaluate(() => sheetPhotos.length) === 0, 'в карточке позиции файл не принят');
+    await ctx.close(); }
+
+  console.log('R1 страницу закрыли посреди загрузки: после запуска докачивается с того же места, без нового сеанса');
+  { const { page, log, up, ctx } = await mk({});
+    await page.setInputFiles('#packLibInput', file(30 * MB, 'IMG_R1.mov'));
+    ok(await wait(page, () => videoUploads.length && videoUploads[0].done >= 8388608, 15000), 'загрузка пошла');
+    ok((await page.evaluate(() => dbVideoMetaAll())).length === 1, 'копия и запись о загрузке лежат в памяти телефона');
+    await page.reload();
+    ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2, 40000), 'после перезапуска загрузка закончилась');
+    ok(up.received === 30 * MB, 'Диск принял ровно 30 МБ: ' + up.received);
+    ok(log.posts.filter(p => p.type === 'video_upload_start').length === 1, 'новый сеанс не открывали');
+    ok(log.posts.filter(p => p.type === 'video_upload_done').length === 1, 'подтверждение одно');
+    ok(log.puts.some(c => /^bytes \*\//.test(c)), 'приложение спросило у Диска, сколько принято');
+    ok((await page.evaluate(() => dbVideoMetaAll())).length === 0, 'после подтверждения копия с телефона удалена');
+    await ctx.close(); }
+
+  console.log('R2 видео позиции после перезапуска: цепляется к сохранённой позиции и отправляется');
+  { const { page, log, up, ctx } = await mk({});
+    await page.evaluate(() => openSheetEdit(positions.find(p => p.num === 1).id));
+    await page.setInputFiles('#posLibInput', file(20 * MB, 'IMG_R2.mov'));
+    ok(await wait(page, () => videoUploads.length && videoUploads[0].done >= 8388608, 15000), 'загрузка пошла');
+    await page.evaluate(() => { saveViewState(null); });
+    await page.reload();
+    ok(await wait(page, () => (positions.find(p => p.num === 1) || {}).videoLinks && positions.find(p => p.num === 1).videoLinks.length === 2, 40000), 'у позиции 1 стало два видео');
+    await page.waitForTimeout(500);
+    const pp = log.posts.filter(p => p.type === 'position').pop();
+    ok(pp && pp.posNum === 1 && pp.videoLinks.length === 2, 'позиция отправлена с двумя ссылками: ' + JSON.stringify(pp && pp.videoLinks));
+    ok(up.received === 20 * MB, 'Диск принял 20 МБ');
+    await ctx.close(); }
+
+  console.log('R3 адрес загрузки на Диске истёк: начинаем заново, ролик не пропадает');
+  { const { page, log, up, ctx } = await mk({});
+    await page.setInputFiles('#packLibInput', file(20 * MB, 'IMG_R3.mov'));
+    ok(await wait(page, () => videoUploads.length && videoUploads[0].done >= 8388608, 15000), 'загрузка пошла');
+    up.gone = true;
+    await page.reload();
+    ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2, 40000), 'после перезапуска всё равно загрузилось');
+    ok(log.posts.filter(p => p.type === 'video_upload_start').length === 2, 'открыт новый сеанс');
+    ok(up.received === 20 * MB, 'Диск принял 20 МБ целиком: ' + up.received);
+    await ctx.close(); }
+
+  console.log('R4 на телефоне не хватает места для копии: видим сообщение, загрузка идёт без копии');
+  { const { page, log, ctx } = await mk({});
+    await page.evaluate(() => { window.__toasts = []; const _t = showToast; showToast = m => { window.__toasts.push(String(m)); return _t(m); }; dbVideoSave = async () => false; });
+    await page.setInputFiles('#packLibInput', file(10 * MB, 'IMG_R4.mov'));
+    ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2, 20000), 'видео всё равно загрузилось');
+    ok((await page.evaluate(() => window.__toasts)).some(t => /не хватило места/.test(t)), 'сказано про нехватку места');
+    ok((await page.evaluate(() => dbVideoMetaAll())).length === 0, 'записи о копии нет');
+    await ctx.close(); }
+
+  console.log('R5 чужая запись и остановка: чужой ролик не трогаем, остановленный удаляем');
+  { const { page, ctx } = await mk({});
+    await page.evaluate(async () => {
+      const db = await openVideoDB();
+      await new Promise(r => { const tx = db.transaction(['meta', 'blob'], 'readwrite');
+        tx.objectStore('meta').put({ key: 'other1', email: 'other@test.app', project: 'тест', kind: 'overall', pack: '001', name: 'x.mov', mime: 'video/quicktime', total: 4, url: '', fileId: '', ts: Date.now() });
+        tx.objectStore('blob').put({ key: 'other1', blob: new Blob([new Uint8Array(4)]) });
+        tx.oncomplete = r; });
+      await resumeSavedVideos();
+    });
+    ok(await page.evaluate(() => videoUploads.length) === 0, 'чужое видео не запущено');
+    ok((await page.evaluate(() => dbVideoMetaAll())).some(r => r.key === 'other1'), 'запись чужого видео осталась');
+    // остановка своей загрузки удаляет копию
+    await page.setInputFiles('#packLibInput', file(20 * MB, 'IMG_R5.mov'));
+    ok(await wait(page, () => videoUploads.length && !videoUploads[0].saving, 10000), 'своя загрузка началась');
+    await page.evaluate(() => cancelVideoUpload(videoUploads[0]));
+    await page.waitForTimeout(500);
+    const left = await page.evaluate(() => dbVideoMetaAll());
+    ok(left.length === 1 && left[0].key === 'other1', 'остановленная запись удалена, чужая на месте');
     await ctx.close(); }
 
   await browser.close(); srv.close();

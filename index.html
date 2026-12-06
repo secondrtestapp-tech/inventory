@@ -496,7 +496,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v84.3';
+const APP_VERSION = 'v85.0';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -702,6 +702,7 @@ function showAccount(){
 }
 function logout(){
   if(typeof pendingCount === 'number' && pendingCount > 0){ showToast('Сначала дождись отправки: в очереди ' + pendingCount); return; }
+  if(typeof videoUploads !== 'undefined' && videoUploads.length){ showToast('Сначала дождись загрузки видео: ' + videoUploads.length); return; }
   saveAuth(null);
   setProjectChoice('');
   try{ google.accounts.id.disableAutoSelect(); }catch(e){}
@@ -1598,6 +1599,7 @@ async function switchToPack(rawNum){
     }
   }
   packs[num] = { photos:[...packPhotosArr], positions: positions.map(p=>({...p, photos:[...p.photos]})), posCounter: posCounter };
+  resumeSavedVideos();
 }
 
 let packListMode = null; // null | 'move' — режим выбора пачки-получателя при переносе позиции
@@ -1733,6 +1735,99 @@ function driveImgUrl(url){
    «сеанс докачки» Диска, а приложение шлёт файл кусками по 8 МБ прямо на Диск. Оборвалась связь — спрашиваем у Диска,
    сколько он принял, и продолжаем с этого места. Ссылка на видео ПОЗИЦИИ попадает в таблицу вместе с сохранением
    позиции, ссылка на видео ПАЧКИ — сразу после загрузки. */
+/* Копия ролика на телефоне (v85.0): пока видео не ушло на Диск, оно лежит в памяти Safari (отдельная база opisVideoDB,
+   чтобы не трогать очередь неотправленного). Закрыли приложение, оборвалась связь, перезапустили страницу — при следующем
+   запуске загрузка продолжается с того места, где остановилась. После подтверждения от сервера копия удаляется. */
+const VDB_NAME = 'opisVideoDB';
+let vdbPromise = null;
+function openVideoDB(){
+  if(vdbPromise) return vdbPromise;
+  vdbPromise = new Promise((resolve, reject) => {
+    try{
+      const req = indexedDB.open(VDB_NAME, 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('meta', { keyPath: 'key' }); req.result.createObjectStore('blob', { keyPath: 'key' }); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch(e){ reject(e); }
+  });
+  vdbPromise.catch(() => { vdbPromise = null; });
+  return vdbPromise;
+}
+function videoMetaOf(u){
+  return { key: u.key, email: myEmail(), project: currentProject, kind: u.kind, pack: u.pack, posNum: u.posNum,
+    name: u.file ? u.file.name : (u.name || ''), mime: u.file ? u.file.type : (u.mime || ''), total: u.total, url: u.url || '', fileId: u.fileId || '', ts: u.ts };
+}
+async function dbVideoSave(u){ // true — копия легла в память телефона
+  try{
+    const db = await openVideoDB();
+    await new Promise((res, rej) => {
+      const tx = db.transaction(['meta', 'blob'], 'readwrite');
+      tx.objectStore('blob').put({ key: u.key, blob: u.file });
+      tx.objectStore('meta').put(videoMetaOf(u));
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+      tx.onabort = () => rej(tx.error || new Error('abort'));
+    });
+    return true;
+  } catch(e){ return false; }
+}
+async function dbVideoMeta(u){ // обновить только запись о загрузке (адрес на Диске, ID файла), сам ролик не переписываем
+  if(!u.persisted || u.dropped) return; // остановленную загрузку обратно в память не записываем
+  try{
+    const db = await openVideoDB();
+    await new Promise((res, rej) => { const tx = db.transaction('meta', 'readwrite'); tx.objectStore('meta').put(videoMetaOf(u)); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
+  } catch(e){ /* не страшно: останется прежняя запись */ }
+}
+async function dbVideoDelete(key){
+  if(!key) return;
+  try{
+    const db = await openVideoDB();
+    await new Promise((res, rej) => { const tx = db.transaction(['meta', 'blob'], 'readwrite'); tx.objectStore('meta').delete(key); tx.objectStore('blob').delete(key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
+  } catch(e){ /* ignore */ }
+}
+async function dbVideoMetaAll(){
+  try{
+    const db = await openVideoDB();
+    return await new Promise((res, rej) => { const rq = db.transaction('meta', 'readonly').objectStore('meta').getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error); });
+  } catch(e){ return []; }
+}
+async function dbVideoBlobGet(key){
+  try{
+    const db = await openVideoDB();
+    return await new Promise((res, rej) => { const rq = db.transaction('blob', 'readonly').objectStore('blob').get(key); rq.onsuccess = () => res(rq.result ? rq.result.blob : null); rq.onerror = () => rej(rq.error); });
+  } catch(e){ return null; }
+}
+let resumingVideos = false;
+// При запуске и при открытии пачки: подхватываем недогруженные ролики этого человека в этом проекте.
+async function resumeSavedVideos(){
+  if(resumingVideos) return;
+  resumingVideos = true;
+  try{
+    if(!auth || myRank() < 2) return;
+    const me = myEmail(), proj = String(currentProject || '').toLowerCase();
+    const all = await dbVideoMetaAll();
+    const MAXAGE = 14 * 86400 * 1000; // адрес загрузки на Диске живёт около недели, дольше ждать нет смысла
+    let mine = all.filter(r => r.email === me && String(r.project || '').toLowerCase() === proj && !videoUploads.some(u => u.key === r.key));
+    for(const r of mine.filter(r => Date.now() - r.ts > MAXAGE)) await dbVideoDelete(r.key);
+    mine = mine.filter(r => Date.now() - r.ts <= MAXAGE);
+    if(!mine.length) return;
+    for(let i = 0; i < 40 && syncingPack; i++) await vDelay(500); // сначала дать пачке загрузиться: видео позиции цепляется к позиции
+    const waiting = new Set(); let started = 0;
+    for(const r of mine){
+      if(r.kind === 'position' && String(r.pack) !== String(currentPackNum)){ waiting.add(r.pack); continue; }
+      const blob = await dbVideoBlobGet(r.key);
+      if(!blob && !r.fileId){ await dbVideoDelete(r.key); continue; } // ролика нет и догружать нечего
+      const file = blob ? new File([blob], r.name || 'video.mov', { type: r.mime || 'video/quicktime' }) : null;
+      const u = { id: ++videoUploadSeq, key: r.key, ts: r.ts, kind: r.kind, pack: r.pack, posNum: r.posNum, file, name: r.name, mime: r.mime,
+        total: r.total, done: 0, part: 0, url: r.url || '', chunk: 8 * 1048576, state: 'run', error: '', fileId: r.fileId || '', persisted: true, resumed: true };
+      videoUploads.push(u); started++;
+      runVideoUpload(u);
+    }
+    if(started) showToast('Догружаю видео, которое не успело уйти: ' + started);
+    else if(waiting.size) showToast('Видео ждёт пачку ' + Array.from(waiting).join(', ') + ': открой её, и загрузка продолжится');
+  } finally { resumingVideos = false; }
+}
+
 const videoUploads = []; // идущие и прерванные загрузки: { id, kind, pack, posNum, file, total, done, part, url, chunk, state, error, fileId }
 let videoUploadSeq = 0;
 const vDelay = ms => new Promise(r => setTimeout(r, ms));
@@ -1763,10 +1858,18 @@ function onVideoPicked(e, kind){
 }
 function startVideo(file, kind){
   const posNum = kind === 'position' ? parseInt(document.getElementById('sheetNum').textContent) : null;
-  const u = { id: ++videoUploadSeq, kind, pack: currentPackNum, posNum, file, total: file.size, done: 0, part: 0, url: '', chunk: 8 * 1048576, state: 'run', error: '', fileId: '' };
+  const u = { id: ++videoUploadSeq, key: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), ts: Date.now(), kind, pack: currentPackNum, posNum, file, total: file.size, done: 0, part: 0, url: '', chunk: 8 * 1048576, state: 'run', error: '', fileId: '', saving: true, persisted: false };
   videoUploads.push(u);
   renderVideoLists();
-  runVideoUpload(u);
+  // сначала копия на телефоне (несколько секунд для большого ролика), потом загрузка
+  (async () => {
+    try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
+    u.persisted = await dbVideoSave(u);
+    u.saving = false;
+    if(u.cancelled) { dbVideoDelete(u.key); return; }
+    if(!u.persisted) showToast('На телефоне не хватило места для копии видео. Не закрывай приложение, пока оно грузится');
+    runVideoUpload(u);
+  })();
 }
 
 // один кусок: PUT с Content-Range прямо на Диск; без данных — вопрос «сколько принято»
@@ -1790,7 +1893,7 @@ async function videoServerOffset(u){
     const m = r.range ? /bytes=0-(\d+)/.exec(r.range) : null;
     return m ? Number(m[1]) + 1 : (r.range ? 0 : u.done); // заголовка нет — верим последнему подтверждённому куску
   }
-  throw new Error('Диск ответил ' + r.status);
+  throw Object.assign(new Error('Диск ответил ' + r.status), { gone: r.status === 404 || r.status === 410 });
 }
 function waitOnline(ms){
   if(navigator.onLine) return Promise.resolve();
@@ -1805,15 +1908,19 @@ async function runVideoUpload(u){
   u.state = 'run'; u.error = ''; u.cancelled = false; renderVideoLists();
   try{
     if(!u.fileId){
-      if(!u.url){
+      let needStart = !u.url;
+      if(!needStart){
+        try{ u.done = await videoServerOffset(u); } // продолжаем с того места, где остановились
+        catch(e){ if(e && e.gone){ needStart = true; u.url = ''; u.done = 0; } else throw e; } // сеанс на Диске истёк — начинаем заново
+      }
+      if(needStart){
         const r = await sendToServer({ type:'video_upload_start', pack: u.pack, posNum: u.posNum, kind: u.kind, filename: u.file.name, size: u.total, mime: u.file.type || 'video/quicktime', origin: location.origin });
         if(!r.ok){
           if(r.fatal){ onForbiddenResult(r); dropVideoUpload(u); return; }
           throw new Error(r.error || 'не удалось начать загрузку');
         }
         u.url = r.data.uploadUrl; u.chunk = r.data.chunkSize || 8 * 1048576; u.done = 0;
-      } else {
-        u.done = await videoServerOffset(u); // продолжаем с того места, где остановились
+        dbVideoMeta(u);
       }
       let failures = 0;
       while(u.done < u.total){
@@ -1840,6 +1947,7 @@ async function runVideoUpload(u){
       }
       try{ u.fileId = JSON.parse(u.result || '{}').id || ''; }catch(e){}
       if(!u.fileId) throw new Error('Диск не вернул ID файла');
+      dbVideoMeta(u);
     }
     const d = await sendToServer({ type:'video_upload_done', pack: u.pack, posNum: u.posNum, kind: u.kind, fileId: u.fileId });
     if(!d.ok){
@@ -1855,6 +1963,8 @@ async function runVideoUpload(u){
 }
 function dropVideoUpload(u){
   const i = videoUploads.indexOf(u); if(i > -1) videoUploads.splice(i, 1);
+  u.dropped = true;
+  dbVideoDelete(u.key); // загрузка закончена или остановлена: копия на телефоне больше не нужна
   renderVideoLists();
 }
 function cancelVideoUpload(u){
@@ -1942,6 +2052,7 @@ function renderVideoProgress(u){
   if(!box) return;
   const t = box.querySelector('.vtxt'), bar = box.querySelector('.vbar i');
   const cur = Math.min(u.total, u.done + (u.part || 0));
+  if(t && u.state === 'run' && u.saving){ t.textContent = 'Сохраняю копию на телефоне…'; if(bar) bar.style.width = '0%'; return; }
   if(t && u.state === 'run') t.textContent = 'Видео: ' + Math.floor(cur / u.total * 100) + '% · ' + vMB(cur) + ' из ' + vMB(u.total);
   if(bar) bar.style.width = (cur / u.total * 100).toFixed(1) + '%';
 }
