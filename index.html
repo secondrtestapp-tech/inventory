@@ -440,7 +440,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v80';
+const APP_VERSION = 'v81';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -591,6 +591,17 @@ async function dbDeletePending(id){
 // Убирает из очереди неотправленных сохранений все более старые попытки именно по этой
 // позиции — иначе устаревшая отложенная запись рано или поздно уйдёт на сервер сама
 // и перепишет уже более свежие, успешно сохранённые данные обратно на старые.
+async function dbHasPending(id){
+  try{
+    const db = await openDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(id);
+      req.onsuccess = () => resolve(!!req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch(e){ return true; /* не смогли проверить — лучше отправить, сервер повтор переживёт */ }
+}
 async function dbDeletePendingForPosition(pack, posNum){
   try{
     const items = await dbGetAllPending();
@@ -642,19 +653,89 @@ function logErrorToServer(pack, posNum, context, errorText){
   } catch(e){ /* игнорируем — логирование не критично */ }
 }
 
-let inflightSends = 0; // сколько отправок на сервер идёт прямо сейчас — пока они идут, перезагружаться нельзя
-async function sendToServer(payload){
-  inflightSends++;
+let inflightSends = 0; // сколько отправок ждёт очереди или идёт на сервер прямо сейчас — пока они есть, перезагружаться нельзя
+
+// v81 (80.1, дубли при слабой связи). Запросы, которые что-то меняют в таблице, уходят на
+// сервер строго по одному, друг за другом: раньше несколько одинаковых запросов могли лететь
+// одновременно (повтор по таймеру, по «online», по нажатию на плашку) — и сервер создавал дубли.
+// Чтение (распознавание голоса, лог ошибок) в очередь не ставится.
+const SERIAL_TYPES = new Set(['position','pack_photo','pack_audio_note','pack_comment','delete_position','move_position']);
+let sendChain = Promise.resolve();
+
+// Сколько ждать ответа: 30 секунд и ещё 40 секунд на каждый мегабайт запроса, но не больше 5 минут.
+// Без ограничения запрос на плохой связи мог висеть бесконечно и держать за собой всю очередь.
+function sendTimeoutMs(bodyLen){
+  return Math.min(300000, 30000 + Math.round(40000 * bodyLen / 1048576));
+}
+
+async function doSend(payload){
+  const body = JSON.stringify(payload);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), sendTimeoutMs(body.length));
   try{
-    const res = await fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify(payload) });
+    const res = await fetch(APPS_SCRIPT_URL, { method:'POST', body, signal: ctrl.signal });
     const data = await res.json();
     if(data && data.ok) return { ok:true, data };
     return { ok:false, error: (data && data.error) || 'сервер вернул ошибку' };
   } catch(e){
+    if(e && e.name === 'AbortError') return { ok:false, error: 'Google не ответил вовремя' };
     return { ok:false, error: 'нет связи (' + e.message + ')' };
   } finally {
-    inflightSends--;
+    clearTimeout(timer);
   }
+}
+
+// queueId — номер записи в очереди неотправленного (если это повтор из очереди). Прямо перед
+// отправкой проверяем, что запись ещё на месте: пока она ждала своей очереди, более свежее
+// сохранение той же позиции могло уже пройти и убрать её — тогда старую слать нельзя.
+function sendToServer(payload, queueId){
+  inflightSends++;
+  const run = async () => {
+    try{
+      if(queueId != null && !(await dbHasPending(queueId))) return { ok:true, skipped:true };
+      return await doSend(payload);
+    } finally {
+      inflightSends--;
+    }
+  };
+  if(!SERIAL_TYPES.has(payload.type)) return run();
+  const p = sendChain.then(run, run);
+  sendChain = p.catch(() => {});
+  return p;
+}
+
+// ID содержимого файла (фото или звука): одно и то же содержимое — всегда один и тот же ID.
+// С ним сервер понимает, что такой файл у этой позиции уже загружен (первая попытка дошла,
+// а ответ потерялся), и не заливает его второй раз.
+async function contentId(dataUrl){
+  try{
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataUrl));
+    return Array.from(new Uint8Array(buf)).slice(0, 12).map(b => b.toString(16).padStart(2,'0')).join('');
+  } catch(e){ // нет crypto.subtle (не должно быть на https) — простой запасной вариант
+    let h1 = 5381, h2 = 52711;
+    for(let i = 0; i < dataUrl.length; i++){
+      const c = dataUrl.charCodeAt(i);
+      h1 = ((h1 << 5) + h1) ^ c;
+      h2 = ((h2 << 5) + h2) ^ c;
+    }
+    return 'f' + (h1 >>> 0).toString(16) + (h2 >>> 0).toString(16) + dataUrl.length.toString(16);
+  }
+}
+// ID для списка файлов: у data:-файлов — ID по содержимому (одинаковые внутри списка получают -2, -3…),
+// у уже загруженных (обычные ссылки) — пусто.
+async function contentIds(items){
+  const seen = {};
+  const ids = [];
+  for(const it of items){
+    if(typeof it === 'string' && it.startsWith('data:')){
+      const base = await contentId(it);
+      seen[base] = (seen[base] || 0) + 1;
+      ids.push(seen[base] > 1 ? base + '-' + seen[base] : base);
+    } else {
+      ids.push('');
+    }
+  }
+  return ids;
 }
 
 // Автообновление. Ярлык на экране «Домой» может долго держать старую версию страницы
@@ -696,32 +777,81 @@ document.addEventListener('visibilitychange', () => {
   if(!document.hidden) checkForNewVersion(false);
 });
 
+let retryingPending = false; // v81: повтор из очереди идёт не больше одного за раз — раньше его могли запустить одновременно «online», таймер и нажатие на плашку
 async function retryPendingSaves(){
-  const items = await dbGetAllPending();
-  if(!items.length) return;
-  debugLog(`retryPendingSaves: в очереди ${items.length} шт: ` + items.map(it=>`[пачка=${it.payload.pack},поз=${it.payload.posNum},тип=${it.payload.type}]`).join(' '));
-  let sentAny = false;
-  let lastError = null;
-  for(const item of items){
-    const result = await sendToServer(item.payload);
-    debugLog(`  отправка пачка=${item.payload.pack} поз=${item.payload.posNum}: ${result.ok ? 'OK' : 'ошибка: '+result.error}`);
-    if(result.ok){
-      await dbDeletePending(item.id);
-      sentAny = true;
-      if(item.payload.type === 'pack_photo'){
-        onPackPhotoUploaded(item.payload.pack, item.payload.photo, result.data && result.data.url);
+  if(retryingPending) return;
+  retryingPending = true;
+  try{
+    const items = await dbGetAllPending();
+    if(!items.length) return;
+    debugLog(`retryPendingSaves: в очереди ${items.length} шт: ` + items.map(it=>`[пачка=${it.payload.pack},поз=${it.payload.posNum},тип=${it.payload.type}]`).join(' '));
+    let sentAny = false;
+    let lastError = null;
+    for(const item of items){
+      const result = await sendToServer(item.payload, item.id);
+      if(result.skipped){ debugLog(`  пачка=${item.payload.pack} поз=${item.payload.posNum}: уже убрана из очереди, пропускаю`); continue; }
+      debugLog(`  отправка пачка=${item.payload.pack} поз=${item.payload.posNum}: ${result.ok ? 'OK' : 'ошибка: '+result.error}`);
+      if(result.ok){
+        await dbDeletePending(item.id);
+        sentAny = true;
+        if(item.payload.type === 'pack_photo'){
+          onPackPhotoUploaded(item.payload.pack, item.payload.photo, result.data && result.data.url);
+        } else if(item.payload.type === 'position'){
+          if(applySavedUrls(item.payload, result.data)) render();
+        }
+      } else {
+        lastError = { pack: item.payload.pack, posNum: item.payload.posNum, error: result.error };
+        logErrorToServer(item.payload.pack, item.payload.posNum, 'повторная попытка из очереди', result.error);
       }
-    } else {
-      lastError = { pack: item.payload.pack, posNum: item.payload.posNum, error: result.error };
-      logErrorToServer(item.payload.pack, item.payload.posNum, 'повторная попытка из очереди', result.error);
+    }
+    await updatePendingBadge();
+    if(pendingCount === 0 && sentAny){
+      showToast('Все отложенные данные отправлены в Google');
+    } else if(lastError){
+      showToast(`Не отправлено (пачка ${lastError.pack}, поз. ${lastError.posNum}): ${lastError.error}`);
+    }
+  } finally {
+    retryingPending = false;
+  }
+}
+
+// v81: когда сервер подтвердил сохранение позиции — тяжёлые data:-картинки и звук на экране и в памяти
+// заменяются обычными ссылками Google. Иначе они сидят в памяти (и в каждом следующем запросе по этой
+// позиции едут на сервер заново), пока страницу не обновят. Заодно позиция больше не считается
+// «сфотографированной только здесь» — дальше фото ей подтягивает сервер, как всем остальным.
+// Возвращает true, если в списке на экране что-то поменялось.
+function applySavedUrls(payload, data, posObj){
+  const key = payload.pack + ':' + payload.posNum;
+  if(!posObj && String(payload.pack) === String(currentPackNum)){
+    posObj = positions.find(p => p.num === Number(payload.posNum));
+  }
+  let changed = false;
+  if(posObj && data){
+    const photoUrls = Array.isArray(data.photoUrls) ? data.photoUrls : [];
+    (payload.photos || []).forEach((ph, i) => {
+      if(typeof ph === 'string' && ph.startsWith('data:') && photoUrls[i]){
+        const j = (posObj.photos || []).indexOf(ph);
+        if(j > -1){ posObj.photos[j] = photoUrls[i]; changed = true; }
+      }
+    });
+    const audioUrls = Array.isArray(data.audioUrls) ? data.audioUrls : [];
+    if(Array.isArray(posObj.audioClips)){
+      (payload.audioClips || []).forEach((c, i) => {
+        if(c && typeof c.url === 'string' && c.url.startsWith('data:') && audioUrls[i]){
+          const j = posObj.audioClips.findIndex(x => x && x.url === c.url);
+          if(j > -1){
+            posObj.audioClips = posObj.audioClips.map((x, k) => k === j ? { ...x, url: audioUrls[i] } : x);
+            changed = true;
+          }
+        }
+      });
+      if(changed) posObj.audioLinks = posObj.audioClips.map(c => c.url);
     }
   }
-  await updatePendingBadge();
-  if(pendingCount === 0 && sentAny){
-    showToast('Все отложенные данные отправлены в Google');
-  } else if(lastError){
-    showToast(`Не отправлено (пачка ${lastError.pack}, поз. ${lastError.posNum}): ${lastError.error}`);
-  }
+  if(posObj && posObj.pending){ delete posObj.pending; changed = true; }
+  const stillLocal = posObj && (posObj.photos || []).some(u => typeof u === 'string' && u.startsWith('data:'));
+  if(!stillLocal) locallyPhotographedPositions.delete(key);
+  return changed;
 }
 
 window.addEventListener('online', retryPendingSaves);
@@ -754,6 +884,11 @@ async function mergePendingIntoCurrentPack(){
 }
 
 async function sendPositionToServer(packNum, posObj){
+  const photos = [...(posObj.photos || [])];
+  const clips = [...(posObj.audioClips || [])];
+  // ID свежих файлов считаем один раз здесь — они остаются в запросе и при повторах из очереди
+  const photoIds = await contentIds(photos);
+  const clipIds = await contentIds(clips.map(c => c && c.url));
   const payload = {
     type: 'position',
     pack: packNum,
@@ -761,8 +896,9 @@ async function sendPositionToServer(packNum, posObj){
     qty: posObj.qty,
     text: posObj.text,
     comment: posObj.comment || '',
-    photos: posObj.photos || [],
-    audioClips: posObj.audioClips || []
+    photos: photos,
+    photoIds: photoIds,
+    audioClips: clips.map((c, i) => clipIds[i] ? { ...c, sid: clipIds[i] } : c)
   };
   const result = await sendToServer(payload);
   savingPosition = false; // отправка завершена (успешно или нет) — фоновая синхронизация может продолжать
@@ -773,6 +909,7 @@ async function sendPositionToServer(packNum, posObj){
     showToast('Сохранено в Google' + photoNote);
     if(posObj.text && !knownTexts.includes(posObj.text)) knownTexts.push(posObj.text);
     delete posObj.pending;
+    applySavedUrls(payload, result.data, posObj);
     await dbDeletePendingForPosition(packNum, posObj.num); // на случай если по этой позиции в очереди уже висела более старая попытка
     await updatePendingBadge();
     render();
@@ -784,7 +921,7 @@ async function sendPositionToServer(packNum, posObj){
 }
 
 async function sendPackPhotoToServer(packNum, dataUrl, idx){
-  const payload = { type: 'pack_photo', pack: packNum, photo: dataUrl, idx: idx };
+  const payload = { type: 'pack_photo', pack: packNum, photo: dataUrl, idx: idx, photoId: await contentId(dataUrl) };
   const result = await sendToServer(payload);
   if(result.ok){
     const kept = onPackPhotoUploaded(packNum, dataUrl, result.data && result.data.url);
