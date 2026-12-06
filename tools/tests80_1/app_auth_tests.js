@@ -134,6 +134,21 @@ const ROWS = [
     ok(!(await vis(page, '.pos-trash')), 'корзины скрыты (их ' + n + ')');
     await ctx.close(); }
 
+  console.log('L7b Просмотр не может открыть новую (несуществующую) пачку');
+  { const { page, ctx } = await mk({ auth: { role: 'Просмотр' } });
+    await page.evaluate(() => { askNewPack(); document.getElementById('newPackNumInput').value = '777'; confirmNewPack(); });
+    await page.waitForTimeout(600);
+    ok(await page.evaluate(() => currentPackNum) !== '777', 'пачка 777 не открылась: ' + await page.evaluate(() => currentPackNum));
+    ok(/нет/.test(await page.textContent('#toast')), 'показано сообщение: ' + (await page.textContent('#toast')));
+    await page.evaluate(() => { askNewPack(); document.getElementById('newPackNumInput').value = '001'; confirmNewPack(); });
+    await page.waitForTimeout(800);
+    ok(await page.evaluate(() => currentPackNum) === '001', 'существующую пачку 001 открыть можно');
+    await ctx.close(); }
+  { const { page, ctx } = await mk({ auth: { role: 'Оператор' } });
+    await page.evaluate(() => { askNewPack(); document.getElementById('newPackNumInput').value = '777'; confirmNewPack(); });
+    await page.waitForTimeout(600);
+    ok(await page.evaluate(() => currentPackNum) === '777', 'Оператор новую пачку 777 открывает'); await ctx.close(); }
+
   console.log('L8 Оператор: свои — можно, чужие и без автора — только чтение');
   { const { page, ctx } = await mk({ auth: { role: 'Оператор' } });
     ok(await vis(page, '.fab button'), 'кнопка «+» есть');
