@@ -274,11 +274,14 @@
   .auth-card button{width:100%; margin-top:8px; padding:12px; font-size:16px; border-radius:10px;}
   .auth-card button.auth-proj{display:flex; justify-content:space-between; align-items:center; gap:10px; background:#F3EFE6; border:1px solid var(--line); color:var(--ink); font-weight:700; text-align:left;}
   .auth-card button.auth-proj .r{font-size:12px; font-weight:600; color:#8A4A17; white-space:nowrap;}
-  .topbar{justify-content:flex-start; gap:10px;}
-  .topbar .scan-btn{padding:8px 10px; white-space:nowrap; font-size:12.5px;}
-  #projectBar{margin-left:auto; margin-top:12px; background:none; border:none; padding:0; font:inherit; color:inherit; align-items:flex-start; flex-direction:column; text-align:right; flex-shrink:0;}
-  #projectBar .pb-label{font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:#B9B6AC; line-height:1.2;}
-  #projectBar .pb-code{font-family:var(--mono); font-size:20px; font-weight:700; line-height:1.15; color:var(--paper);}
+  .topbar{justify-content:flex-start; align-items:flex-end; gap:8px; padding-left:14px; padding-right:14px;}
+  .topbar .pack-tag .num{height:30px; padding:0 10px; display:flex; align-items:center;}
+  .topbar .pack-tag-btn{align-items:flex-end;}
+  .topbar .pack-chevron{padding-bottom:9px;}
+  .topbar .scan-btn{height:30px; padding:0 8px; gap:5px; white-space:nowrap; font-size:12px;}
+  #projectBar{margin-left:auto; height:30px; background:none; border:none; padding:0; font:inherit; color:inherit; display:flex; flex-direction:row; align-items:center; gap:4px; white-space:nowrap; flex-shrink:0;}
+  #projectBar .pb-label{font-size:10px; letter-spacing:.04em; text-transform:uppercase; color:#B9B6AC;}
+  #projectBar .pb-code{font-family:var(--mono); font-size:20px; font-weight:700; color:var(--paper);}
   #projectBarHint{font-size:11px; font-weight:600; color:#8A8780; margin-left:3px;}
   #userChip{position:fixed; bottom:14px; left:12px; background:#fff; color:#333; border:1px solid var(--line); font-size:11px; padding:3px 9px; border-radius:6px; z-index:100; opacity:.9; max-width:60vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:none; padding:7px 11px; font-size:12px; box-shadow:0 1px 4px rgba(0,0,0,.15); font-family:var(--sans);}
   body.role-view .fab,
@@ -316,7 +319,7 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20v.01"/></svg>
       сканировать другую
     </button>
-    <button id="projectBar" onclick="showAccount()" style="display:none"><span class="pb-label">ПРОЕКТ</span><span class="pb-code"><span id="projectBarName"></span><span id="projectBarHint"></span></span></button>
+    <button id="projectBar" onclick="showAccount()" style="display:none"><span class="pb-label">Проект:</span><span class="pb-code"><span id="projectBarName"></span><span id="projectBarHint"></span></span></button>
   </div>
 
   <button class="pending-badge" id="pendingBadge" onclick="retryPendingSaves()"></button>
@@ -476,7 +479,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v83.2';
+const APP_VERSION = 'v83.3';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
