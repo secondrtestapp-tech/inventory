@@ -496,7 +496,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v85.1';
+const APP_VERSION = 'v85.2';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -1163,6 +1163,7 @@ window.addEventListener('beforeunload', function(e){
 // чтобы оно не "пропадало" из списка, пока реально отправляется
 async function mergePendingIntoCurrentPack(){
   const items = await dbGetAllPending();
+  positions = withSendingPositions(positions); // v85.2: то, что отправляется прямо сейчас, не должно пропадать
   const before = positions.length;
   items.forEach(item => {
     const p = item.payload;
@@ -1179,7 +1180,36 @@ async function mergePendingIntoCurrentPack(){
   if(items.length) debugLog(`mergePending: pack=${currentPackNum}, всего в очереди ${items.length}, позиций было ${before} стало ${positions.length}`);
 }
 
+// v85.2: позиции, которые прямо сейчас отправляются на сервер. Пока отправка идёт (а с видео, звуком и фото она
+// может идти десятки секунд), таблица этой позиции ещё не знает — и любое обновление списка с сервера
+// (фоновое раз в 12 с, при открытии пачки) стирало бы её с экрана. Поэтому такие позиции при обновлении
+// всегда остаются на экране в том виде, в каком их оставил человек.
+const sendingPositions = new Map(); // 'пачка:номер' -> { pack, obj, n }
+function withSendingPositions(arr){
+  if(!sendingPositions.size) return arr;
+  const out = arr.slice();
+  sendingPositions.forEach(e => {
+    if(String(e.pack) !== String(currentPackNum)) return;
+    const i = out.findIndex(p => p.num === e.obj.num);
+    if(i > -1) out[i] = e.obj; else out.push(e.obj);
+  });
+  return out;
+}
 async function sendPositionToServer(packNum, posObj){
+  const sk = packNum + ':' + posObj.num;
+  const e = sendingPositions.get(sk) || { pack: String(packNum), obj: posObj, n: 0 };
+  e.obj = posObj; e.n++;
+  sendingPositions.set(sk, e);
+  posObj.pending = true; // «⏳» в списке, пока не подтвердит сервер
+  render();
+  try{
+    await sendPositionToServerInner(packNum, posObj);
+  } finally {
+    e.n--;
+    if(e.n <= 0 && sendingPositions.get(sk) === e) sendingPositions.delete(sk);
+  }
+}
+async function sendPositionToServerInner(packNum, posObj){
   const photos = [...(posObj.photos || [])];
   const clips = [...(posObj.audioClips || [])];
   // ID свежих файлов считаем один раз здесь — они остаются в запросе и при повторах из очереди
@@ -1407,13 +1437,13 @@ async function backgroundSync(){
     if(!fresh) return; // сеть подвела — тихо пробуем в следующий раз
     if(packAtStart !== currentPackNum) return; // пока шёл запрос, человек уже переключился на другую пачку
 
-    const mergedPositions = fresh.positions.map(fp => {
+    const mergedPositions = withSendingPositions(fresh.positions.map(fp => {
       if(locallyPhotographedPositions.has(currentPackNum + ':' + fp.num)){
         const existing = positions.find(p => p.num === fp.num);
         if(existing) return { ...fp, photos: existing.photos };
       }
       return fp;
-    });
+    }));
     const mergedPackPhotos = locallyPhotographedPacks.has(currentPackNum) ? packPhotosArr : fresh.packPhotos;
 
     // Сверяем со всем, что уже показано на экране — если реально ничего не поменялось

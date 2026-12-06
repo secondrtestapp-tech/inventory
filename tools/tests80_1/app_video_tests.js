@@ -1,4 +1,4 @@
-// Видео у позиции и у пачки в приложении (v85.1+): node app_video_tests.js
+// Видео у позиции и у пачки в приложении (v85.2+): node app_video_tests.js
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs');
 const html = fs.readFileSync('/home/claude/inventory/index.html');
@@ -70,7 +70,7 @@ const ROWS = [
 
   console.log('V1 видео пачки: куски на Диск, подтверждение, ссылка в списке');
   { const { page, log, up, ctx } = await mk({});
-    ok(await page.evaluate(() => APP_VERSION) === 'v85.1', 'версия v85.1');
+    ok(await page.evaluate(() => APP_VERSION) === 'v85.2', 'версия v85.1');
     ok(await vis(page, '#addPackLibBtn') && !(await page.$('#packVideoAddBtn')), 'есть «Медиатека» пачки, отдельной кнопки «видео пачки» нет');
     await page.setInputFiles('#packLibInput', file(20 * MB));
     ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2), 'в списке пачки две ссылки (старая + новая)');
