@@ -7,14 +7,22 @@ let fails = 0;
 const ok = (c, m) => { console.log((c?'  ok  ':'  FAIL ')+m); if(!c) fails++; };
 (async()=>{
   const browser = await chromium.launch();
-  async function mk(handler){
+  async function mk(handler, opt){
+    opt = opt || {};
     const ctx = await browser.newContext();
+    if(opt.auth !== false) await ctx.addInitScript(a => { try{ localStorage.setItem('opis_auth_v1', JSON.stringify(a)); }catch(e){} },
+      Object.assign({ session:'S.ESSION', exp: Math.floor(Date.now()/1000)+86400*14, email:'ivan@test.app', role:'Редактор' }, opt.auth || {}));
     const page = await ctx.newPage();
     const log = { posts: [], cur:0, max:0 };
     await page.route(EXEC+'*', async route => {
       const req = route.request();
       if(req.method()==='GET') return route.fulfill({status:200, contentType:'application/json', headers:{'access-control-allow-origin':'*'}, body: JSON.stringify({positions:[]})});
       let body; try{ body = JSON.parse(req.postData()); }catch(e){ body = {}; }
+      if(body.type === 'auth_check' || body.type === 'auth_login'){
+        log.auth = (log.auth||[]).concat([body]);
+        const rr = opt.authReply ? opt.authReply(body) : { ok:true, email:'ivan@test.app', role:'Редактор', noAccess:false };
+        return route.fulfill({status:200, contentType:'application/json', headers:{'access-control-allow-origin':'*'}, body: JSON.stringify(rr)});
+      }
       log.posts.push(body); log.cur++; log.max = Math.max(log.max, log.cur);
       const r = await handler(body, log);
       log.cur--;

@@ -263,10 +263,37 @@
     padding:8px; border:none; display:none; align-items:center; justify-content:center; gap:6px; font-family:var(--sans);
   }
   .pending-badge:active{background:#FBE0A8;}
+
+  /* v82: вход и роли */
+  #authOverlay{position:fixed; inset:0; z-index:1000; background:rgba(20,20,20,.55); display:none; align-items:center; justify-content:center; padding:20px;}
+  #authOverlay.open{display:flex;}
+  .auth-card{background:#fff; border-radius:16px; padding:22px 20px; width:100%; max-width:360px; text-align:center; box-shadow:0 10px 40px rgba(0,0,0,.25);}
+  .auth-title{font-size:20px; font-weight:800; margin-bottom:8px; color:var(--ink);}
+  .auth-text{font-size:14.5px; line-height:1.45; color:var(--ink); margin-bottom:16px; word-break:break-word;}
+  #authGbtn{display:flex; justify-content:center; min-height:44px; margin-bottom:10px;}
+  .auth-card button{width:100%; margin-top:8px; padding:12px; font-size:16px; border-radius:10px;}
+  #userChip{position:fixed; bottom:14px; left:12px; background:#fff; color:#333; border:1px solid var(--line); font-size:11px; padding:3px 9px; border-radius:6px; z-index:100; opacity:.9; max-width:60vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:none; padding:7px 11px; font-size:12px; box-shadow:0 1px 4px rgba(0,0,0,.15); font-family:var(--sans);}
+  body.role-view .fab,
+  body.role-view #addPackPhotoBtn, body.role-view #addPackLibBtn,
+  body.role-view .thumb-del, body.role-view .pos-trash,
+  body.role-view #packCommentMicBtn, body.role-view #packNoteAddBtn{display:none !important;}
+  body.role-view #packCommentText{pointer-events:none;}
+  .sheet.ro #saveBtn, .sheet.ro .sheet-actions-secondary, .sheet.ro .mic-btn, .sheet.ro .photo-attach,
+  .sheet.ro .qty-stepper button, .sheet.ro .note-add-btn{display:none !important;}
+  .sheet.ro textarea, .sheet.ro #qtyInput{pointer-events:none;}
 </style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <div id="versionBadge" style="position:fixed; top:8px; right:8px; background:#111; color:#39FF14; font-family:monospace; font-size:11px; padding:3px 9px; border-radius:6px; z-index:100; opacity:.85;"></div>
+<div id="userChip" onclick="showAccount()"></div>
+<div id="authOverlay"><div class="auth-card">
+  <div class="auth-title" id="authTitle"></div>
+  <div class="auth-text" id="authText"></div>
+  <div id="authGbtn"></div>
+  <button class="btn-primary" id="authBtn1" style="display:none"></button>
+  <button class="btn-secondary" id="authBtn2" style="display:none"></button>
+</div></div>
 <div id="app">
 
   <div class="topbar">
@@ -440,7 +467,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v81';
+const APP_VERSION = 'v82';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
@@ -509,7 +536,9 @@ let packPhotosArr = [];
 const packPhotoServerUrls = new Map(); // data:-картинка -> ссылка на файл в Google
 const deletedPackPhotoData = new Set(); // data:-картинки, удалённые до окончания загрузки
 function sendPackPhotoRemove(packNum, url){
-  fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'pack_photo_remove', pack: packNum, url: url }) })
+  if(!auth) return;
+  fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify(authBody({ type:'pack_photo_remove', pack: packNum, url: url })) })
+    .then(r => r.json()).then(d => { if(handleAuthReply(d) && d.code === 'forbidden'){ showToast('Нельзя: ' + (d.error || 'не хватает прав')); setTimeout(backgroundSync, 400); } })
     .catch(()=>{}); // не критично, если не пройдёт с первого раза — при следующей чистке будет видно на сервере
 }
 // Вызывается, когда сервер подтвердил загрузку фото пачки. Возвращает false, если фото
@@ -526,6 +555,154 @@ function onPackPhotoUploaded(packNum, dataUrl, serverUrl){
 
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyph9mWX7eqImQWwJWdaQVyFCZQ4VkPS5wUO7kCfTFTE6NIlmXsRqgdxL01Mu49hI2a4g/exec';
 let knownTexts = [];
+
+// ---------- v82: вход через Google и роли ----------
+// Приложение один раз обменивает вход Google на собственный пропуск скрипта (14 дней, продлевается сам)
+// и дальше шлёт только его. Без пропуска ни один запрос на сервер не уходит; очередь неотправленного ждёт входа.
+const GOOGLE_CLIENT_ID = '405482906699-mi9cp7c36qgi5vemsrgg4886goisapls.apps.googleusercontent.com';
+const AUTH_KEY = 'opis_auth_v1';
+function loadAuth(){
+  try{ const o = JSON.parse(localStorage.getItem(AUTH_KEY)); return (o && o.session && o.email) ? o : null; }catch(e){ return null; }
+}
+let auth = loadAuth(); // { session, exp, email, role }
+function saveAuth(o){
+  auth = o;
+  try{ if(o) localStorage.setItem(AUTH_KEY, JSON.stringify(o)); else localStorage.removeItem(AUTH_KEY); }catch(e){}
+  applyRole();
+}
+function myEmail(){ return auth ? String(auth.email || '').toLowerCase() : ''; }
+function myRank(){ return !auth ? 0 : (auth.role === 'Редактор' ? 3 : (auth.role === 'Оператор' ? 2 : (auth.role === 'Просмотр' ? 1 : 0))); }
+// Своя ли позиция: Редактор — любая; остальные — созданная ими. Только что созданная здесь (ещё без автора с сервера) — своя.
+function isOwnPos(p){
+  if(myRank() >= 3) return true;
+  if(!p) return false;
+  if(p.createdBy) return String(p.createdBy).toLowerCase() === myEmail();
+  return !p.fromServer;
+}
+function canEditPos(p){ return myRank() >= 2 && isOwnPos(p); }
+function authBody(obj){ return (auth && auth.session) ? Object.assign({}, obj, { session: auth.session }) : obj; }
+function authUrl(){ return (auth && auth.session) ? APPS_SCRIPT_URL + '?session=' + encodeURIComponent(auth.session) : APPS_SCRIPT_URL; }
+
+function applyRole(){
+  document.body.classList.toggle('role-view', !!auth && myRank() === 1);
+  const chip = document.getElementById('userChip');
+  if(chip){
+    chip.style.display = auth ? 'block' : 'none';
+    chip.textContent = auth ? (String(auth.email).split('@')[0] + ' · ' + (auth.role || '—')) : '';
+  }
+}
+
+let gisReady = false;
+function showAuthOverlay(o){
+  document.getElementById('authTitle').textContent = o.title || '';
+  document.getElementById('authText').textContent = o.text || '';
+  const g = document.getElementById('authGbtn'); g.innerHTML = ''; g.style.display = o.google ? 'flex' : 'none';
+  [['authBtn1', o.btn1], ['authBtn2', o.btn2]].forEach(([id, b]) => {
+    const el = document.getElementById(id);
+    el.style.display = b ? 'block' : 'none';
+    if(b){ el.textContent = b.label; el.onclick = b.fn; }
+  });
+  document.getElementById('authOverlay').classList.add('open');
+  if(o.google) renderGoogleButton();
+}
+function hideAuthOverlay(){ document.getElementById('authOverlay').classList.remove('open'); }
+function authOverlayOpen(){ return document.getElementById('authOverlay').classList.contains('open'); }
+function renderGoogleButton(tries){
+  tries = tries || 0;
+  if(!window.google || !google.accounts || !google.accounts.id){
+    if(tries === 6 && authOverlayOpen()){ document.getElementById('authText').textContent += ' (Google пока не загрузился — проверь интернет)'; }
+    if(tries < 600) setTimeout(() => renderGoogleButton(tries + 1), 500);
+    return;
+  }
+  if(!gisReady){
+    google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: onGoogleCredential, auto_select: false, cancel_on_tap_outside: false });
+    gisReady = true;
+  }
+  const el = document.getElementById('authGbtn');
+  el.innerHTML = '';
+  google.accounts.id.renderButton(el, { theme:'filled_blue', size:'large', text:'signin_with', locale:'ru', width: Math.min(300, window.innerWidth - 90) });
+}
+function showLogin(text){
+  showAuthOverlay({ title:'Вход', text: text || 'Войди своей почтой Google. Доступ выдаёт владелец.', google:true });
+}
+function showNoAccess(email){
+  showAuthOverlay({ title:'Нет доступа', text:'Почты ' + email + ' нет в списке доступа. Напиши владельцу, чтобы он тебя внёс, или войди другой почтой.', google:true });
+}
+function showAccount(){
+  if(!auth) return;
+  showAuthOverlay({ title: auth.email, text: 'Роль: ' + (auth.role || '—'),
+    btn1: { label:'Закрыть', fn: hideAuthOverlay }, btn2: { label:'Выйти', fn: logout } });
+}
+function logout(){
+  if(typeof pendingCount === 'number' && pendingCount > 0){ showToast('Сначала дождись отправки: в очереди ' + pendingCount); return; }
+  saveAuth(null);
+  try{ google.accounts.id.disableAutoSelect(); }catch(e){}
+  showLogin();
+}
+// Сервер не узнал пропуск (просрочен, подделан, отозван): стираем его и просим войти. Очередь неотправленного остаётся.
+function onAuthLost(){
+  if(auth) saveAuth(null);
+  if(!authOverlayOpen()) showLogin('Нужно войти заново.');
+}
+function onNoAccess(){
+  const em = auth ? auth.email : '';
+  saveAuth(null);
+  showNoAccess(em);
+}
+async function onGoogleCredential(resp){
+  document.getElementById('authText').textContent = 'Проверяю…';
+  try{
+    const r = await fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'auth_login', idToken: resp.credential }) });
+    const d = await r.json();
+    if(!d.ok){ showLogin('Не получилось войти: ' + (d.error || 'ошибка') + '. Попробуй ещё раз.'); return; }
+    if(d.noAccess || !d.session){ showNoAccess(d.email); return; }
+    saveAuth({ session: d.session, exp: d.sessionExp, email: d.email, role: d.role });
+    hideAuthOverlay();
+    await afterLogin();
+  }catch(e){
+    showLogin('Нет связи с сервером. Попробуй ещё раз.');
+  }
+}
+let appStarted = false;
+async function afterLogin(){
+  if(!appStarted){ await startApp(); }
+  else { retryPendingSaves(); backgroundSync(); }
+}
+let lastAuthCheck = 0;
+async function authCheck(){
+  if(!auth || !auth.session || !navigator.onLine) return;
+  if(Date.now() - lastAuthCheck < 60000) return;
+  lastAuthCheck = Date.now();
+  try{
+    const r = await fetch(APPS_SCRIPT_URL, { method:'POST', body: JSON.stringify({ type:'auth_check', session: auth.session }) });
+    const d = await r.json();
+    if(d.ok){
+      if(d.noAccess){ onNoAccess(); return; }
+      const roleChanged = d.role !== auth.role;
+      saveAuth({ session: d.session || auth.session, exp: d.sessionExp || auth.exp, email: d.email, role: d.role });
+      if(roleChanged){ render(); }
+    } else if(d.code === 'auth'){ onAuthLost(); }
+  }catch(e){ /* нет связи — не страшно, проверим позже */ }
+}
+setInterval(authCheck, 10 * 60 * 1000);
+window.addEventListener('online', () => { lastAuthCheck = 0; authCheck(); });
+document.addEventListener('visibilitychange', () => { if(!document.hidden) authCheck(); });
+
+// Разбор ответа сервера на отказ входа/прав. Возвращает true, если ответ — отказ.
+function handleAuthReply(data){
+  if(!data || data.ok !== false) return false;
+  if(data.code === 'auth'){ onAuthLost(); return true; }
+  if(data.code === 'forbidden'){
+    if(/нет доступа к проекту/.test(data.error || '')) onNoAccess();
+    return true;
+  }
+  return false;
+}
+// Сервер отказал по правам (forbidden): запись не ставим в очередь, показываем причину, перечитываем пачку.
+function onForbiddenResult(result){
+  showToast((result && result.error) ? ('Нельзя: ' + result.error) : 'Нельзя: не хватает прав');
+  setTimeout(backgroundSync, 400);
+}
 
 function showToast(msg){
   const t = document.getElementById('toast');
@@ -646,9 +823,10 @@ function logErrorToServer(pack, posNum, context, errorText){
     const key = pack + ':' + posNum + ':' + context + ':' + errorText;
     if(loggedErrors.has(key)) return;
     loggedErrors.add(key);
+    if(!auth) return;
     fetch(APPS_SCRIPT_URL, {
       method: 'POST',
-      body: JSON.stringify({ type:'log_error', pack:pack, posNum:posNum, context:context, error:errorText })
+      body: JSON.stringify(authBody({ type:'log_error', pack:pack, posNum:posNum, context:context, error:errorText }))
     }).catch(()=>{});
   } catch(e){ /* игнорируем — логирование не критично */ }
 }
@@ -669,14 +847,17 @@ function sendTimeoutMs(bodyLen){
 }
 
 async function doSend(payload){
-  const body = JSON.stringify(payload);
+  if(!auth) return { ok:false, error:'нужен вход', code:'auth' }; // без входа на сервер ничего не уходит
+  const body = JSON.stringify(authBody(payload));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), sendTimeoutMs(body.length));
   try{
     const res = await fetch(APPS_SCRIPT_URL, { method:'POST', body, signal: ctrl.signal });
     const data = await res.json();
     if(data && data.ok) return { ok:true, data };
-    return { ok:false, error: (data && data.error) || 'сервер вернул ошибку' };
+    const err = (data && data.error) || 'сервер вернул ошибку';
+    if(handleAuthReply(data)) return { ok:false, error: err, code: data.code, fatal: data.code === 'forbidden' };
+    return { ok:false, error: err };
   } catch(e){
     if(e && e.name === 'AbortError') return { ok:false, error: 'Google не ответил вовремя' };
     return { ok:false, error: 'нет связи (' + e.message + ')' };
@@ -791,6 +972,12 @@ async function retryPendingSaves(){
       const result = await sendToServer(item.payload, item.id);
       if(result.skipped){ debugLog(`  пачка=${item.payload.pack} поз=${item.payload.posNum}: уже убрана из очереди, пропускаю`); continue; }
       debugLog(`  отправка пачка=${item.payload.pack} поз=${item.payload.posNum}: ${result.ok ? 'OK' : 'ошибка: '+result.error}`);
+      if(result.code === 'auth') break; // нужен вход — остальное подождёт, очередь остаётся
+      if(result.fatal){ // нет прав: повторять бессмысленно, убираем из очереди
+        await dbDeletePending(item.id);
+        onForbiddenResult(result);
+        continue;
+      }
       if(result.ok){
         await dbDeletePending(item.id);
         sentAny = true;
@@ -913,9 +1100,13 @@ async function sendPositionToServer(packNum, posObj){
     await dbDeletePendingForPosition(packNum, posObj.num); // на случай если по этой позиции в очереди уже висела более старая попытка
     await updatePendingBadge();
     render();
+  } else if(result.fatal){
+    delete posObj.pending;
+    locallyPhotographedPositions.delete(packNum + ':' + posObj.num);
+    onForbiddenResult(result);
   } else {
-    showToast('Не отправлено сейчас — сохранил локально, попробую ещё раз');
-    logErrorToServer(packNum, posObj.num, 'первая попытка сохранения', result.error);
+    showToast(result.code === 'auth' ? 'Нужен вход — сохранил локально, отправлю после входа' : 'Не отправлено сейчас — сохранил локально, попробую ещё раз');
+    if(result.code !== 'auth') logErrorToServer(packNum, posObj.num, 'первая попытка сохранения', result.error);
     await queuePending(payload);
   }
 }
@@ -926,8 +1117,10 @@ async function sendPackPhotoToServer(packNum, dataUrl, idx){
   if(result.ok){
     const kept = onPackPhotoUploaded(packNum, dataUrl, result.data && result.data.url);
     if(kept) showToast('Фото пачки сохранено');
+  } else if(result.fatal){
+    onForbiddenResult(result);
   } else if(!deletedPackPhotoData.has(dataUrl)){ // если фото уже удалили — в очередь не ставим
-    showToast('Фото не отправлено сейчас — попробую ещё раз');
+    showToast(result.code === 'auth' ? 'Нужен вход — фото отправлю после входа' : 'Фото не отправлено сейчас — попробую ещё раз');
     await queuePending(payload);
   }
 }
@@ -1012,10 +1205,12 @@ async function doMovePosition(targetPack){
   if(result.ok){
     const newNum = result.data && result.data.newNum;
     showToast(`Перенесено в пачку ${targetPack}` + (newNum ? `, позиция №${newNum}` : ''));
+  } else if(result.fatal){
+    onForbiddenResult(result);
   } else {
-    logErrorToServer(sourcePack, sourceNum, 'перенос в пачку ' + targetPack, result.error);
+    if(result.code !== 'auth') logErrorToServer(sourcePack, sourceNum, 'перенос в пачку ' + targetPack, result.error);
     queuePending(payload);
-    showToast('Перенос не прошёл сейчас — попробую ещё раз позже');
+    showToast(result.code === 'auth' ? 'Нужен вход — перенос выполню после входа' : 'Перенос не прошёл сейчас — попробую ещё раз позже');
   }
 }
 
@@ -1023,8 +1218,10 @@ async function doMovePosition(targetPack){
 // и возвращает то, что относится именно к указанной пачке
 async function syncFromServer(num){
   try{
-    const res = await fetch(APPS_SCRIPT_URL);
+    if(!auth) return null;
+    const res = await fetch(authUrl());
     const data = await res.json();
+    if(handleAuthReply(data)) return null;
     const rows = data.positions || [];
 
     const textSet = new Set(knownTexts);
@@ -1039,7 +1236,8 @@ async function syncFromServer(num){
       positions: posRows.map(r => ({
         id: nextId++, num: Number(r.num), text: r.text || null, comment: r.comment || null,
         qty: Number(r.qty) || 1, photos: Array.isArray(r.photos) ? r.photos : (r.photos ? [r.photos] : []),
-        audioLinks: Array.isArray(r.audioLinks) ? r.audioLinks : []
+        audioLinks: Array.isArray(r.audioLinks) ? r.audioLinks : [],
+        createdBy: r.createdBy || '', fromServer: true
       })),
       packPhotos: packPhotoRow ? (packPhotoRow.photos || []) : [],
       packComment: packPhotoRow ? (packPhotoRow.comment || '') : '',
@@ -1064,7 +1262,7 @@ let savingPosition = false; // идёт ли прямо сейчас отпра�
 // изменилось, и не перерисовывать список без нужды.
 function positionsSignature(posArr){
   return JSON.stringify(
-    posArr.slice().sort((a,b)=>a.num-b.num).map(p=>({num:p.num, text:p.text, qty:p.qty, comment:p.comment, photos:p.photos, audioLinks:p.audioLinks}))
+    posArr.slice().sort((a,b)=>a.num-b.num).map(p=>({num:p.num, text:p.text, qty:p.qty, comment:p.comment, photos:p.photos, audioLinks:p.audioLinks, createdBy:p.createdBy||''}))
   );
 }
 
@@ -1284,8 +1482,9 @@ async function openPackList(){
   let counts = {};
   Object.keys(packs).forEach(k => counts[k] = packs[k].positions.length);
   try{
-    const res = await fetch(APPS_SCRIPT_URL);
+    const res = await fetch(authUrl());
     const data = await res.json();
+    if(handleAuthReply(data)) throw new Error('нет входа');
     counts = {};
     (data.positions || []).forEach(r => {
       if(r.num === null || r.num === '' || r.num === undefined) return;
@@ -1483,6 +1682,7 @@ function savePackComment(){
   packCommentValue = text;
   sendToServer({ type:'pack_comment', pack: currentPackNum, comment: text }).then(result => {
     if(!result.ok) showToast('Комментарий пачки не отправлен: ' + (result.error || 'ошибка'));
+    if(!result.ok && result.fatal) setTimeout(backgroundSync, 400);
   });
 }
 
@@ -1615,7 +1815,9 @@ function renderPackPhotos(){
 }
 
 function openSheetNew(){
+  if(myRank() < 2) return;
   const sheetEl = document.getElementById('sheet');
+  sheetEl.classList.remove('ro');
   if(sheetEl.classList.contains('open')){
     autoSaveIfSheetOpen();
   }
@@ -1650,6 +1852,7 @@ function openSheetEdit(id){
     autoSaveIfSheetOpen(); // переключаемся на другую позицию, не закрывая карточку явно — сохраняем прежнюю тихо
   }
   editingId = id;
+  sheetEl.classList.toggle('ro', !canEditPos(p)); // Просмотр и чужие позиции у Оператора — только чтение
   saveViewState(p.num);
   document.getElementById('sheetNum').textContent = p.num;
   document.getElementById('sheetTitleText').textContent = 'Позиция №' + p.num;
@@ -2041,6 +2244,7 @@ function askRemoveSheetAudioClip(idx){
 // в другое место, пока в карточке остались непросмотренные изменения).
 // Возвращает null, если сохранять нечего — пустой, ещё не тронутый черновик новой позиции.
 function persistCurrentSheetData(){
+  if(document.getElementById('sheet').classList.contains('ro')) return null; // карточка только для чтения — сохранять нечего
   const text = document.getElementById('posText').value.trim();
   const qty = Math.max(1, parseInt(document.getElementById('qtyInput').value) || 1);
   const num = parseInt(document.getElementById('sheetNum').textContent);
@@ -2167,8 +2371,10 @@ function confirmDelete(){
   if(target){
     const payload = { type:'delete_position', pack: currentPackNum, posNum: target.num };
     sendToServer(payload).then(result => {
-      if(!result.ok){
-        logErrorToServer(currentPackNum, target.num, 'удаление позиции', result.error);
+      if(!result.ok && result.fatal){
+        onForbiddenResult(result);
+      } else if(!result.ok){
+        if(result.code !== 'auth') logErrorToServer(currentPackNum, target.num, 'удаление позиции', result.error);
         queuePending(payload); // не прошло сейчас — та же надёжная очередь, что и для сохранений, попробует снова сама
       }
     });
@@ -2224,7 +2430,7 @@ function render(){
           ${photosArr.length ? `<div class="pos-thumbs">${shown}${more}</div>` : ''}
         </div>
         <div class="qty-badge">×${p.qty || 1}</div>
-        <button class="pos-trash" onclick="askDeletePosition(${p.id}, event)">
+        <button class="pos-trash" style="${canEditPos(p) ? '' : 'display:none'}" onclick="askDeletePosition(${p.id}, event)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6h16z"/><path d="M12 10v7"/></svg>
         </button>
       `;
@@ -2242,6 +2448,15 @@ async function init(){
   applyCameraRestriction();
   applyWideLayout();
   await updatePendingBadge();
+  applyRole();
+  if(!auth){ showLogin(); return; } // без входа приложение не открывается; после входа вызовется startApp()
+  authCheck();
+  await startApp();
+}
+
+async function startApp(){
+  if(appStarted) return;
+  appStarted = true;
 
   // Переход по QR-коду ("…/inventory/?p=030&n=5") — приоритетнее обычного
   // восстановления последнего состояния: если отсканировали QR, значит явно хотели
