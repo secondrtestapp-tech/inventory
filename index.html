@@ -291,7 +291,7 @@
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
-<div id="versionBadge" style="position:fixed; top:8px; right:8px; background:#111; color:#39FF14; font-family:monospace; font-size:11px; padding:3px 9px; border-radius:6px; z-index:100; opacity:.85;"></div>
+<div id="versionBadge" style="position:fixed; top:calc(8px + env(safe-area-inset-top)); right:8px; background:#111; color:#39FF14; font-family:monospace; font-size:11px; padding:3px 9px; border-radius:6px; z-index:1100; opacity:.95;"></div>
 <div id="userChip" onclick="showAccount()"></div>
 <div id="authOverlay"><div class="auth-card">
   <div class="auth-title" id="authTitle"></div>
@@ -474,7 +474,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v83';
+const APP_VERSION = 'v83.1';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
