@@ -100,5 +100,30 @@ console.log('A10 старые проверки: сохранение с вход
   const r1 = env.post(pos(t, '008', 1)); const r2 = env.post(pos(t, '008', 1));
   check('повтор тот же результат, строка одна, файл один', r1.ok && r2.ok && JSON.stringify(r1.photoUrls) === JSON.stringify(r2.photoUrls) && posRows(env).length === 1); }
 
+console.log('A11 владелец: скрипт не может узнать свою почту (ошибка / пусто)');
+for (const mode of ['ownerThrows', 'ownerEmpty']) {
+  const o = {}; o[mode] = true; o.transform = on;
+  const env = makeEnv(path, o); const t = env.mkToken('secondr.test.app@gmail.com');
+  const r1 = env.post(pos(t, '008', 1)); const r2 = env.post(pos(t, '008', 2)); env.get({ idToken: t });
+  check(mode + ': таблица создана один раз, а не на каждый запрос', env.state.adminCreated === 1, 'создано ' + env.state.adminCreated);
+  check(mode + ': владелец вписан запасной почтой, вход принят', r1.ok && r2.ok && env.adminAccess().rows.length === 2 && env.adminAccess().rows[1][0] === 'secondr.test.app@gmail.com', JSON.stringify(env.adminAccess().rows)); }
+
+console.log('A12 самовосстановление: потеряно свойство ADMIN_SHEET_ID — берём самую раннюю таблицу, новых не плодим');
+{ const env = makeEnv(path, { transform: on }); const t = env.mkToken('owner@test.app');
+  env.post(pos(t, '008', 1));
+  const first = env.props.ADMIN_SHEET_ID;
+  env.ctx.SpreadsheetApp.create('Опись — доступ и проекты (тест)'); env.ctx.SpreadsheetApp.create('Опись — доступ и проекты (тест)');
+  delete env.props.ADMIN_SHEET_ID; delete env.cache['acl:v1'];
+  const r = env.post(pos(t, '008', 2));
+  check('взята самая ранняя, свойство восстановлено', env.props.ADMIN_SHEET_ID === first && r.ok, env.props.ADMIN_SHEET_ID + ' vs ' + first);
+  check('новая таблица не создавалась (всего 3 — две созданы тестом)', env.state.adminCreated === 3, 'создано ' + env.state.adminCreated); }
+
+console.log('A13 пустой список доступа: владелец возвращается, остальные без доступа');
+{ const env = makeEnv(path, { transform: on, ownerEmpty: true }); const t = env.mkToken('secondr.test.app@gmail.com'); const x = env.mkToken('x@test.app');
+  env.post(pos(t, '008', 1));
+  env.adminAccess().rows.splice(1); delete env.cache['acl:v1'];
+  check('пустой список → владелец снова вписан и принят', env.post(pos(t, '008', 2)).ok && env.adminAccess().rows.length === 2);
+  check('чужой без доступа', !env.post(pos(x, '008', 3)).ok); }
+
 console.log('\nИтого: ' + pass + ' прошло, ' + fail + ' не прошло');
 process.exit(fail ? 1 : 0);

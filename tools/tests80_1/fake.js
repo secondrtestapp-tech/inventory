@@ -75,12 +75,12 @@ function makeEnv(scriptPath, opts) {
         state.adminCreated++;
         const id = 'admin-' + state.adminCreated;
         const sh = new FSheet('Лист1', []); sh.rows = [];
-        const book = { id, title, sheets: [sh], getId: () => id, getSheets: () => book.sheets,
+        const book = { id, title, created: new Date(1e12 + state.adminCreated * 1000), sheets: [sh], getId: () => id, getSheets: () => book.sheets,
           getSheetByName: n => book.sheets.find(x => x.name === n) || null, insertSheet: n => { const x = new FSheet(n, []); x.rows = []; book.sheets.push(x); return x; } };
         adminBooks[id] = book; return book;
       },
     },
-    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@test.app' }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => { if (opts.ownerThrows) throw new Error('Нет разрешения на вызов Session.getEffectiveUser'); return opts.ownerEmpty ? '' : 'owner@test.app'; } }) },
     Utilities: {
       getUuid: () => 'uuid-' + (++state.uid).toString(16).padStart(8, '0'),
       formatDate: () => '01.01.2026 00:00:00.000',
@@ -109,6 +109,7 @@ function makeEnv(scriptPath, opts) {
       Access: { ANYONE_WITH_LINK: 1 }, Permission: { VIEW: 1 },
       getFoldersByName(n) { const m = rootFolders.filter(f => f.name === n); let i = 0; return { hasNext: () => i < m.length, next: () => m[i++] }; },
       createFolder(n) { const f = new FFolder(n); rootFolders.push(f); return f; },
+      getFilesByName(n) { const m = Object.values(adminBooks).filter(b => b.title === n).map(b => ({ getId: () => b.id, getDateCreated: () => b.created })); let i = 0; return { hasNext: () => i < m.length, next: () => m[i++] }; },
       getFileById(id) { if (!allFiles[id]) throw new Error('нет файла ' + id); return allFiles[id]; },
     },
   };
