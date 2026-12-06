@@ -300,6 +300,7 @@
   body.role-view .thumb-del, body.role-view .pos-trash,
   body.role-view #packCommentMicBtn, body.role-view #packNoteAddBtn, body.role-view #packVideoAddBtn{display:none !important;}
   body.role-view #packCommentText{pointer-events:none;}
+  body.role-view #packListSheet .sheet-actions{display:none !important;} /* v85.3: Просмотр не создаёт пачки — «+ Новая / другая пачка» ему не показываем, пачку выбирает из списка */
   .sheet.ro #saveBtn, .sheet.ro .sheet-actions-secondary, .sheet.ro .mic-btn, .sheet.ro .photo-attach, .sheet.ro .video-add, .sheet.ro #sheetVideoList .thumb-del,
   .sheet.ro .qty-stepper button, .sheet.ro .note-add-btn{display:none !important;}
   .sheet.ro textarea, .sheet.ro #qtyInput{pointer-events:none;}
@@ -496,7 +497,7 @@
 </div>
 
 <script>
-const APP_VERSION = 'v85.2';
+const APP_VERSION = 'v85.3';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
