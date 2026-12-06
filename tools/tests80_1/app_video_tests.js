@@ -1,0 +1,187 @@
+// Видео у позиции и у пачки в приложении (v84.0+): node app_video_tests.js
+const { chromium } = require('playwright');
+const http = require('http'), fs = require('fs');
+const html = fs.readFileSync('/home/claude/inventory/index.html');
+const srv = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); s.end(html); }).listen(0);
+const EXEC = 'https://script.google.com/macros/s/AKfycbyph9mWX7eqImQWwJWdaQVyFCZQ4VkPS5wUO7kCfTFTE6NIlmXsRqgdxL01Mu49hI2a4g/exec';
+let fails = 0;
+const ok = (c, m) => { console.log((c ? '  ok  ' : '  FAIL ') + m); if (!c) fails++; };
+const J = o => ({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-range', 'access-control-allow-methods': 'PUT', 'access-control-expose-headers': 'Range' };
+const MB = 1048576;
+const FID = 'vid0000000001';
+const VURL = n => 'https://drive.google.com/file/d/vidfile' + n + '/view';
+const ROWS = [
+  { pack: '001', num: 1, text: 'моя', qty: 1, photos: [], audioLinks: [], videoLinks: [VURL(1)], createdBy: 'ivan@test.app' },
+  { pack: '001', num: 2, text: 'чужая', qty: 1, photos: [], audioLinks: [], videoLinks: [], createdBy: 'anna@test.app' },
+  { pack: '001', num: null, comment: '', photos: [], audioLinks: [], videoLinks: [VURL(9)] },
+];
+(async () => {
+  const browser = await chromium.launch();
+  async function mk(o) {
+    o = o || {};
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 800 } });
+    const role = o.role || 'Оператор';
+    const PROJ = [{ code: 'тест', name: 'First Project', role }];
+    await ctx.addInitScript(a => { try { if (!localStorage.getItem('__seeded')) { localStorage.setItem('opis_auth_v1', JSON.stringify(a)); localStorage.setItem('opis_project_v1', 'тест'); localStorage.setItem('__seeded', '1'); } } catch (e) {} },
+      { session: 'S.ONE', exp: Math.floor(Date.now() / 1000) + 86400 * 14, email: 'ivan@test.app', projects: PROJ });
+    await ctx.addInitScript(() => { window.google = { accounts: { id: { initialize: () => {}, renderButton: () => {}, disableAutoSelect: () => {} } } }; });
+    const page = await ctx.newPage();
+    const log = { posts: [], puts: [], got: 0 };
+    const up = { received: 0, failNext: 0, sessions: 0 };
+    log.up = up;
+    await page.route('https://accounts.google.com/**', r => r.abort());
+    // «Диск»: принимает куски по Content-Range, отвечает 308 + Range, в конце 200 с ID файла
+    await page.route('https://upload.fake/**', async route => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const cr = req.headers()['content-range'] || '';
+      log.puts.push(cr);
+      if (up.failNext > 0 && /^bytes \d+-/.test(cr)) { up.failNext--; return route.abort('failed'); }
+      const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(cr);
+      if (m) {
+        if (Number(m[1]) !== up.received) return route.fulfill({ status: 400, headers: CORS, body: 'bad offset ' + m[1] + ' vs ' + up.received });
+        up.received = Number(m[2]) + 1;
+        if (up.received >= Number(m[3])) return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ id: FID }) });
+        return route.fulfill({ status: 308, headers: Object.assign({ Range: 'bytes=0-' + (up.received - 1) }, CORS), body: '' });
+      }
+      const t = /^bytes \*\/(\d+)$/.exec(cr);
+      if (t && up.received >= Number(t[1])) return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify({ id: FID }) });
+      return route.fulfill({ status: 308, headers: Object.assign(up.received ? { Range: 'bytes=0-' + (up.received - 1) } : {}, CORS), body: '' });
+    });
+    await page.route(EXEC + '*', async route => {
+      const req = route.request();
+      if (req.method() === 'GET') { log.got++; return route.fulfill(J({ positions: o.rows || ROWS })); }
+      let b; try { b = JSON.parse(req.postData()); } catch (e) { b = {}; }
+      if (b.type === 'auth_check') return route.fulfill(J({ ok: true, email: 'ivan@test.app', projects: PROJ }));
+      log.posts.push(b);
+      if (b.type === 'video_upload_start') { up.sessions++; return route.fulfill(J(o.start ? o.start(b, up) : { ok: true, uploadUrl: 'https://upload.fake/s' + up.sessions, chunkSize: 8 * MB })); }
+      if (b.type === 'video_upload_done') return route.fulfill(J({ ok: true, url: VURL(100 + log.posts.length), name: 'x.mov', size: up.received }));
+      return route.fulfill(J({ ok: true, photoUrls: [], audioUrls: [], videoUrls: b.videoLinks }));
+    });
+    await page.goto('http://localhost:' + srv.address().port + '/?p=001');
+    await page.waitForTimeout(800);
+    return { page, log, ctx, up };
+  }
+  const file = (size, name) => ({ name: name || 'IMG_8307.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(size, 1) });
+  const vis = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none'; }, sel);
+  const wait = async (page, fn, ms) => { const t = Date.now(); while (Date.now() - t < (ms || 15000)) { if (await page.evaluate(fn)) return true; await page.waitForTimeout(150); } return false; };
+
+  console.log('V1 видео пачки: куски на Диск, подтверждение, ссылка в списке');
+  { const { page, log, up, ctx } = await mk({});
+    ok(await page.evaluate(() => APP_VERSION) === 'v84.0', 'версия v84.0');
+    ok(await vis(page, '#packVideoAddBtn'), 'кнопка «видео пачки» видна Оператору');
+    await page.setInputFiles('#packVideoInput', file(20 * MB));
+    ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2), 'в списке пачки две ссылки (старая + новая)');
+    const st = log.posts.find(p => p.type === 'video_upload_start');
+    ok(st && st.kind === 'overall' && st.pack === '001' && st.size === 20 * MB && /^http/.test(st.origin) && st.filename === 'IMG_8307.mov', 'start: ' + JSON.stringify(st));
+    ok(JSON.stringify(log.puts) === JSON.stringify(['bytes 0-8388607/20971520', 'bytes 8388608-16777215/20971520', 'bytes 16777216-20971519/20971520']), 'куски: ' + JSON.stringify(log.puts));
+    const dn = log.posts.find(p => p.type === 'video_upload_done');
+    ok(dn && dn.fileId === FID && dn.kind === 'overall' && dn.pack === '001', 'done: ' + JSON.stringify(dn));
+    ok(await page.evaluate(() => videoUploads.length) === 0, 'загрузок в работе не осталось');
+    await ctx.close(); }
+
+  console.log('V2 обрыв связи на куске: докачка с места, без повтора начала');
+  { const { page, log, up, ctx } = await mk({});
+    // первый кусок проходит, на втором связь рвётся один раз
+    const p1 = page.setInputFiles('#packVideoInput', file(20 * MB));
+    await wait(page, () => videoUploads.length && videoUploads[0].done >= 8388608, 10000);
+    up.failNext = 1;
+    await p1;
+    ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2, 30000), 'загрузка всё равно закончилась');
+    ok(up.received === 20 * MB, 'Диск принял ровно 20 МБ: ' + up.received);
+    ok(log.puts.some(c => /^bytes \*\//.test(c)), 'после обрыва приложение спросило у Диска, сколько принято: ' + JSON.stringify(log.puts));
+    ok(log.posts.filter(p => p.type === 'video_upload_done').length === 1, 'подтверждение одно');
+    ok(log.posts.filter(p => p.type === 'video_upload_start').length === 1, 'сеанс открыт один раз (с нуля не начинали)');
+    await ctx.close(); }
+
+  console.log('V3 видео позиции: прикрепляется к карточке и уходит с сохранением позиции');
+  { const { page, log, ctx } = await mk({});
+    await page.evaluate(() => openSheetNew());
+    const num = await page.evaluate(() => parseInt(document.getElementById('sheetNum').textContent));
+    ok(await vis(page, '#sheetVideoAddBtn'), 'кнопка «видео» в карточке видна');
+    await page.evaluate(() => { document.getElementById('posText').value = 'деталь с видео'; });
+    await page.setInputFiles('#posVideoInput', file(10 * MB));
+    ok(await wait(page, () => sheetVideos.length === 1), 'видео прикреплено к карточке');
+    const st = log.posts.find(p => p.type === 'video_upload_start');
+    ok(st && st.kind === 'position' && st.posNum === num, 'start с номером позиции ' + num + ': ' + JSON.stringify(st));
+    ok(log.posts.every(p => p.type !== 'position'), 'позиция ещё не отправлялась');
+    await page.evaluate(() => saveSheet()); await page.waitForTimeout(700);
+    const pp = log.posts.find(p => p.type === 'position');
+    ok(pp && Array.isArray(pp.videoLinks) && pp.videoLinks.length === 1 && /drive\.google\.com/.test(pp.videoLinks[0]), 'позиция ушла с videoLinks: ' + JSON.stringify(pp && pp.videoLinks));
+    await ctx.close(); }
+
+  console.log('V4 открытая существующая позиция: видео видно, удаляется до сохранения, сохраняется списком');
+  { const { page, log, ctx } = await mk({});
+    await page.evaluate(() => openSheetEdit(positions.find(p => p.num === 1).id));
+    ok(await page.evaluate(() => document.querySelectorAll('#sheetVideoList a').length) === 1, 'у позиции 1 одно видео в списке');
+    await page.evaluate(() => removeSheetVideo(0)); await page.evaluate(() => runConfirmedAction());
+    ok(await page.evaluate(() => sheetVideos.length) === 0, 'видео убрано из карточки');
+    await page.evaluate(() => saveSheet()); await page.waitForTimeout(700);
+    const pp = log.posts.find(p => p.type === 'position');
+    ok(pp && Array.isArray(pp.videoLinks) && pp.videoLinks.length === 0, 'на сервер ушёл пустой videoLinks: ' + JSON.stringify(pp && pp.videoLinks));
+    await ctx.close(); }
+
+  console.log('V5 позиция без изменений видео, но с правкой текста: список видео не теряется');
+  { const { page, log, ctx } = await mk({});
+    await page.evaluate(() => openSheetEdit(positions.find(p => p.num === 1).id));
+    await page.evaluate(() => { document.getElementById('posText').value = 'моя правка'; });
+    await page.evaluate(() => saveSheet()); await page.waitForTimeout(700);
+    const pp = log.posts.find(p => p.type === 'position');
+    ok(pp && pp.videoLinks && pp.videoLinks.length === 1 && pp.videoLinks[0] === VURL(1), 'videoLinks сохранён: ' + JSON.stringify(pp && pp.videoLinks));
+    // объект без поля videoLinks — поле в запрос не попадает
+    await page.evaluate(() => sendPositionToServer('001', { num: 77, qty: 1, text: 'x', photos: [], audioClips: [] }));
+    const p2 = log.posts.filter(p => p.type === 'position').pop();
+    ok(p2.posNum === 77 && !('videoLinks' in p2), 'нет videoLinks у объекта → нет поля в запросе');
+    await ctx.close(); }
+
+  console.log('V6 Просмотр: видео видно и открывается, добавить и удалить нельзя');
+  { const { page, ctx } = await mk({ role: 'Просмотр' });
+    ok(!(await vis(page, '#packVideoAddBtn')), 'кнопки «видео пачки» нет');
+    ok(await page.evaluate(() => document.querySelectorAll('#packVideoList a').length) === 1, 'видео пачки в списке есть');
+    ok(!(await vis(page, '#packVideoList .thumb-del')), 'удалять нельзя (× скрыт)');
+    await page.evaluate(() => openSheetEdit(positions.find(p => p.num === 1).id));
+    ok(!(await vis(page, '#sheetVideoAddBtn')) && !(await vis(page, '#sheetVideoList .thumb-del')), 'в карточке нет ни кнопки, ни ×');
+    ok(await page.evaluate(() => document.querySelectorAll('#sheetVideoList a').length) === 1, 'ссылка на видео есть');
+    await page.evaluate(() => pickVideo('overall'));
+    ok(await page.evaluate(() => videoUploads.length) === 0, 'pickVideo у Просмотра ничего не делает');
+    await ctx.close(); }
+
+  console.log('V7 чужая позиция у Оператора: только чтение, видео не добавить');
+  { const { page, ctx } = await mk({});
+    await page.evaluate(() => openSheetEdit(positions.find(p => p.num === 2).id));
+    ok(!(await vis(page, '#sheetVideoAddBtn')), 'кнопки «видео» в чужой позиции нет');
+    await ctx.close(); }
+
+  console.log('V8 удаление видео пачки: запрос на сервер');
+  { const { page, log, ctx } = await mk({});
+    await page.evaluate(() => askRemovePackVideo(packVideosArr[0])); await page.evaluate(() => runConfirmedAction());
+    await page.waitForTimeout(500);
+    const rm = log.posts.find(p => p.type === 'pack_video_remove');
+    ok(rm && rm.pack === '001' && rm.url === VURL(9), 'pack_video_remove: ' + JSON.stringify(rm));
+    ok(await page.evaluate(() => packVideosArr.length) === 0, 'из списка убрано');
+    await ctx.close(); }
+
+  console.log('V9 не вышло начать загрузку: показано, можно «Докачать»');
+  { let tries = 0;
+    const { page, log, ctx } = await mk({ start: (b, up) => (++tries === 1 ? { ok: false, error: 'Диск не открыл сеанс загрузки (код 500)' } : { ok: true, uploadUrl: 'https://upload.fake/s' + tries, chunkSize: 8 * MB }) });
+    await page.setInputFiles('#packVideoInput', file(10 * MB));
+    ok(await wait(page, () => document.querySelectorAll('#packVideoList .vup.fail').length === 1), 'показана ошибка в списке');
+    ok(/500/.test(await page.textContent('#packVideoList .vup.fail')), 'текст ошибки виден');
+    await page.click('#packVideoList .vbtn');
+    ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2, 15000), 'после «Докачать» загрузилось');
+    await ctx.close(); }
+
+  console.log('V10 без входа загрузка не стартует');
+  { const { page, log, ctx } = await mk({});
+    await page.evaluate(() => { auth = null; });
+    await page.evaluate(() => { pickVideo('overall'); onVideoPicked({ target: { files: [new File([new Uint8Array(1000)], 'a.mov', { type: 'video/quicktime' })], value: '' } }, 'overall'); });
+    await page.waitForTimeout(600);
+    ok(!log.posts.some(p => p.type === 'video_upload_start'), 'запрос на загрузку не ушёл');
+    ok(await page.evaluate(() => videoUploads.every(u => u.state === 'fail')), 'загрузка без входа не идёт, показана как неудачная');
+    await ctx.close(); }
+
+  await browser.close(); srv.close();
+  console.log(fails ? '\nПРОВАЛЕНО: ' + fails : '\nВСЕ ТЕСТЫ ПРОШЛИ');
+  process.exit(fails ? 1 : 0);
+})();

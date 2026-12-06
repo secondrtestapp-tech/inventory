@@ -55,7 +55,7 @@ function makeEnv(scriptPath, opts) {
       if (hooks.onCreateFile) { const h = hooks.onCreateFile; hooks.onCreateFile = null; h(); }
       const id = 'file' + (++state.fileSeq);
       const file = { id, name: blob.name, desc: '', parents: [this], setSharing(a, b) { this.shared = [a, b]; }, getSize() { return 5 * 1048576; }, setDescription(d) { this.desc = d; }, getDescription() { return this.desc; },
-        getName() { return this.name; }, setName(n) { this.name = n; }, getUrl() { return 'https://drive.google.com/file/d/' + id + '/view'; },
+        getName() { return this.name; }, setName(n) { this.name = n; }, getMimeType() { return this.mime || 'video/quicktime'; }, getUrl() { return 'https://drive.google.com/file/d/' + id + '/view'; },
         getParents() { const a = this.parents.slice(); let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; } };
       this.files.push(file); allFiles[id] = file; return file;
     }

@@ -222,6 +222,16 @@
   .note-add-btn{display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:10px; border:2px dashed #C9C4B4; background:none; color:var(--ink-soft); font-size:14px; font-weight:600;}
   .note-add-btn svg{width:18px; height:18px; flex:none;}
   .note-add-btn.recording{border-color:var(--danger); color:var(--danger);}
+  .video-add{display:inline-flex; align-items:center; gap:8px; height:44px; padding:0 14px; border-radius:10px; border:2px dashed #C9C4B4; background:none; color:var(--ink-soft); font:inherit; font-size:14px; font-weight:600; flex:none;}
+  .video-add svg{width:22px; height:22px;}
+  .video-block{margin-top:12px;}
+  .pack-videos{padding:4px 18px 8px;}
+  .video-block .notes-clips, .pack-videos .notes-clips{margin-top:8px;}
+  .vup{flex:1; min-width:0; font-size:13px; color:var(--ink);}
+  .vup .vbar{height:6px; border-radius:3px; background:var(--line); margin-top:5px; overflow:hidden;}
+  .vup .vbar i{display:block; height:100%; background:var(--steel);}
+  .vup.fail{color:#B3261E;}
+  .note-clip .vbtn{flex:none; border:1px solid var(--line); background:var(--paper); border-radius:8px; padding:5px 10px; font:inherit; font-size:13px; font-weight:600; color:var(--ink);}
   .notes-clips{display:flex; flex-direction:column; gap:8px; margin-top:8px;}
   .note-clip{display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:var(--surface); border:1px solid var(--line);}
   .note-clip audio{flex:1; height:32px; min-width:0;}
@@ -288,9 +298,9 @@
   body.role-view .fab,
   body.role-view #addPackPhotoBtn, body.role-view #addPackLibBtn,
   body.role-view .thumb-del, body.role-view .pos-trash,
-  body.role-view #packCommentMicBtn, body.role-view #packNoteAddBtn{display:none !important;}
+  body.role-view #packCommentMicBtn, body.role-view #packNoteAddBtn, body.role-view #packVideoAddBtn{display:none !important;}
   body.role-view #packCommentText{pointer-events:none;}
-  .sheet.ro #saveBtn, .sheet.ro .sheet-actions-secondary, .sheet.ro .mic-btn, .sheet.ro .photo-attach,
+  .sheet.ro #saveBtn, .sheet.ro .sheet-actions-secondary, .sheet.ro .mic-btn, .sheet.ro .photo-attach, .sheet.ro .video-add, .sheet.ro #sheetVideoList .thumb-del,
   .sheet.ro .qty-stepper button, .sheet.ro .note-add-btn{display:none !important;}
   .sheet.ro textarea, .sheet.ro #qtyInput{pointer-events:none;}
 </style>
@@ -338,6 +348,11 @@
     </div>
     <input type="file" id="packPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addPackPhoto(event)">
     <input type="file" id="packLibInput" accept="image/*" multiple style="display:none" onchange="addPackPhotosFromLibrary(event)">
+  </div>
+  <div class="pack-videos" id="packVideos">
+    <button class="video-add" id="packVideoAddBtn" onclick="pickVideo('overall')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg><span>видео пачки</span></button>
+    <div class="notes-clips" id="packVideoList"></div>
+    <input type="file" id="packVideoInput" accept="video/*" style="display:none" onchange="onVideoPicked(event,'overall')">
   </div>
 
   <div class="pack-comment-pad">
@@ -428,6 +443,11 @@
       <input type="file" id="posPhotoInput" accept="image/*" capture="environment" style="display:none" onchange="addSheetPhoto(event)">
       <input type="file" id="posLibInput" accept="image/*" multiple style="display:none" onchange="addSheetPhotosFromLibrary(event)">
     </div>
+    <div class="video-block" id="sheetVideoBlock">
+      <button class="video-add" id="sheetVideoAddBtn" onclick="pickVideo('position')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg><span>видео</span></button>
+      <div class="notes-clips" id="sheetVideoList"></div>
+      <input type="file" id="posVideoInput" accept="video/*" style="display:none" onchange="onVideoPicked(event,'position')">
+    </div>
 
     <div class="sheet-actions">
       <button class="btn-secondary" onclick="closeSheet()">Отмена</button>
@@ -480,13 +500,14 @@
 </div>
 
 <script>
-const APP_VERSION = 'v83.7';
+const APP_VERSION = 'v84.0';
 let positions = [];
 let posCounter = 0;
 let nextId = 1;
 let editingId = null;
 let sheetOriginalSnapshot = null; // текст/количество/фото/аудио/комментарий на момент открытия карточки — с этим сверяем при автосохранении
 let sheetPhotos = [];
+let sheetVideos = []; // ссылки на видео открытой позиции (сами файлы грузятся отдельно, кусками)
 let sheetComment = ''; // текст комментария текущей открытой карточки
 let activeFieldTab = 'name'; // 'name' | 'comment' — какая вкладка сейчас активна в карточке позиции
 let sheetAudioClips = []; // { url, role } — url это либо data:... (свежая запись), либо обычная ссылка (уже сохранённая); role: 'dictation' (диктовка названия/комментария) или 'note' (звуковая заметка)
@@ -541,6 +562,7 @@ function padPack(n){
   return /^\d+$/.test(s) ? s.padStart(3,'0') : s;
 }
 let packPhotosArr = [];
+let packVideosArr = []; // ссылки на видео пачки целиком
 // Фото пачки, только что снятое на этом устройстве, на экране лежит как data:-картинка
 // (чтобы не ждать Google). Настоящую ссылку на файл в Google сервер возвращает после
 // загрузки — запоминаем её здесь, чтобы удаление фото знало, какой файл переносить в
@@ -1177,6 +1199,7 @@ async function sendPositionToServer(packNum, posObj){
     photoIds: photoIds,
     audioClips: clips.map((c, i) => clipIds[i] ? { ...c, sid: clipIds[i] } : c)
   };
+  if(Array.isArray(posObj.videoLinks)) payload.videoLinks = [...posObj.videoLinks]; // нет поля — сервер колонку «видео» не трогает
   const result = await sendToServer(payload);
   savingPosition = false; // отправка завершена (успешно или нет) — фоновая синхронизация может продолжать
   if(result.ok){
@@ -1346,11 +1369,13 @@ async function syncFromServer(num){
         id: nextId++, num: Number(r.num), text: r.text || null, comment: r.comment || null,
         qty: Number(r.qty) || 1, photos: Array.isArray(r.photos) ? r.photos : (r.photos ? [r.photos] : []),
         audioLinks: Array.isArray(r.audioLinks) ? r.audioLinks : [],
+        videoLinks: Array.isArray(r.videoLinks) ? r.videoLinks : [],
         createdBy: r.createdBy || '', fromServer: true
       })),
       packPhotos: packPhotoRow ? (packPhotoRow.photos || []) : [],
       packComment: packPhotoRow ? (packPhotoRow.comment || '') : '',
-      packAudioLinks: packPhotoRow ? (Array.isArray(packPhotoRow.audioLinks) ? packPhotoRow.audioLinks : []) : []
+      packAudioLinks: packPhotoRow ? (Array.isArray(packPhotoRow.audioLinks) ? packPhotoRow.audioLinks : []) : [],
+      packVideoLinks: packPhotoRow ? (Array.isArray(packPhotoRow.videoLinks) ? packPhotoRow.videoLinks : []) : []
     };
   } catch(e){
     return null;
@@ -1371,7 +1396,7 @@ let savingPosition = false; // идёт ли прямо сейчас отпра�
 // изменилось, и не перерисовывать список без нужды.
 function positionsSignature(posArr){
   return JSON.stringify(
-    posArr.slice().sort((a,b)=>a.num-b.num).map(p=>({num:p.num, text:p.text, qty:p.qty, comment:p.comment, photos:p.photos, audioLinks:p.audioLinks, createdBy:p.createdBy||''}))
+    posArr.slice().sort((a,b)=>a.num-b.num).map(p=>({num:p.num, text:p.text, qty:p.qty, comment:p.comment, photos:p.photos, audioLinks:p.audioLinks, videoLinks:p.videoLinks||[], createdBy:p.createdBy||''}))
   );
 }
 
@@ -1399,11 +1424,13 @@ async function backgroundSync(){
     // список: раньше список перестраивался на каждом цикле безусловно, отсюда было
     // заметное постоянное подёргивание экрана каждые 10-15 секунд без всякой причины.
     const changed = positionsSignature(mergedPositions) !== positionsSignature(positions) ||
-                     JSON.stringify(mergedPackPhotos) !== JSON.stringify(packPhotosArr);
+                     JSON.stringify(mergedPackPhotos) !== JSON.stringify(packPhotosArr) ||
+                     JSON.stringify(fresh.packVideoLinks || []) !== JSON.stringify(packVideosArr);
     if(!changed) return;
 
     positions = mergedPositions;
     packPhotosArr = mergedPackPhotos;
+    packVideosArr = fresh.packVideoLinks || [];
     posCounter = Math.max(0, posCounter, ...positions.map(p=>p.num));
     await mergePendingIntoCurrentPack();
     renderPackPhotos();
@@ -1460,6 +1487,13 @@ function refreshOpenSheetIfUntouched(){
     sheetOriginalSnapshot.audioClips = JSON.stringify(sheetAudioClips);
     renderSheetNotes();
   }
+
+  // Видео — так же: обновляем, только если в карточке к видео не прикасались (иначе затёрли бы только что загруженное).
+  if(JSON.stringify(sheetVideos) === sheetOriginalSnapshot.videos){
+    sheetVideos = [...(p.videoLinks || [])];
+    sheetOriginalSnapshot.videos = JSON.stringify(sheetVideos);
+    renderVideoLists();
+  }
 }
 
 async function switchToPack(rawNum){
@@ -1481,7 +1515,8 @@ async function switchToPack(rawNum){
     positions: positions.map(p=>({...p, photos:[...p.photos]})),
     posCounter: posCounter,
     comment: packCommentValue,
-    audioClips: [...packAudioClipsArr]
+    audioClips: [...packAudioClipsArr],
+    videos: [...packVideosArr]
   };
   currentPackNum = num;
   saveViewState(null); // новая пачка — открытой позиции пока нет
@@ -1501,12 +1536,14 @@ async function switchToPack(rawNum){
     packPhotosArr = [...cached.photos];
     packCommentValue = cached.comment || '';
     packAudioClipsArr = [...(cached.audioClips || [])];
+    packVideosArr = [...(cached.videos || [])];
   } else {
     positions = [];
     posCounter = 0;
     packPhotosArr = [];
     packCommentValue = '';
     packAudioClipsArr = [];
+    packVideosArr = [];
   }
   applyPackCommentToUI();
   renderPackNotes();
@@ -1530,6 +1567,7 @@ async function switchToPack(rawNum){
     packPhotosArr = locallyPhotographedPacks.has(currentPackNum) ? packPhotosArr : fresh.packPhotos;
     packCommentValue = fresh.packComment || '';
     packAudioClipsArr = fresh.packAudioLinks || [];
+    packVideosArr = fresh.packVideoLinks || [];
     applyPackCommentToUI();
     renderPackNotes();
     posCounter = Math.max(0, posCounter, ...positions.map(p=>p.num));
@@ -1691,6 +1729,236 @@ function driveImgUrl(url){
   const m = url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
   if(!m) return url;
   return 'https://lh3.googleusercontent.com/d/' + m[1] + '=w1000';
+}
+
+
+/* ---------- видео у позиции и у пачки (v84.0) ----------
+   Видео большое (сотни МБ), через скрипт Google оно не проходит (потолок запроса ~50 МБ). Поэтому: скрипт открывает
+   «сеанс докачки» Диска, а приложение шлёт файл кусками по 8 МБ прямо на Диск. Оборвалась связь — спрашиваем у Диска,
+   сколько он принял, и продолжаем с этого места. Ссылка на видео ПОЗИЦИИ попадает в таблицу вместе с сохранением
+   позиции, ссылка на видео ПАЧКИ — сразу после загрузки. */
+const videoUploads = []; // идущие и прерванные загрузки: { id, kind, pack, posNum, file, total, done, part, url, chunk, state, error, fileId }
+let videoUploadSeq = 0;
+const vDelay = ms => new Promise(r => setTimeout(r, ms));
+const vMB = n => (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + ' МБ';
+
+function pickVideo(kind){
+  if(myRank() < 2) return;
+  if(!auth){ showToast('Нужен вход'); return; }
+  if(!navigator.onLine){ showToast('Видео грузится только при связи'); return; }
+  document.getElementById(kind === 'position' ? 'posVideoInput' : 'packVideoInput').click();
+}
+function onVideoPicked(e, kind){
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if(!file) return;
+  if(file.type && file.type.indexOf('video/') !== 0){ showToast('Это не видео'); return; }
+  const posNum = kind === 'position' ? parseInt(document.getElementById('sheetNum').textContent) : null;
+  const u = { id: ++videoUploadSeq, kind, pack: currentPackNum, posNum, file, total: file.size, done: 0, part: 0, url: '', chunk: 8 * 1048576, state: 'run', error: '', fileId: '' };
+  videoUploads.push(u);
+  renderVideoLists();
+  runVideoUpload(u);
+}
+
+// один кусок: PUT с Content-Range прямо на Диск; без данных — вопрос «сколько принято»
+function videoPutRange(u, start, end){
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest(); u.xhr = x;
+    x.open('PUT', u.url);
+    const data = end > start;
+    x.setRequestHeader('Content-Range', data ? ('bytes ' + start + '-' + (end - 1) + '/' + u.total) : ('bytes */' + u.total));
+    if(data) x.upload.onprogress = ev => { if(ev.lengthComputable){ u.part = ev.loaded; renderVideoProgress(u); } };
+    x.onload = () => res({ status: x.status, range: x.getResponseHeader('Range'), text: x.responseText });
+    x.onerror = () => rej(new Error('сеть оборвалась'));
+    x.onabort = () => rej(new Error('прервано'));
+    x.send(data ? u.file.slice(start, end) : null);
+  });
+}
+async function videoServerOffset(u){
+  const r = await videoPutRange(u, 0, 0);
+  if(r.status === 200 || r.status === 201){ u.result = r.text; return u.total; }
+  if(r.status === 308){
+    const m = r.range ? /bytes=0-(\d+)/.exec(r.range) : null;
+    return m ? Number(m[1]) + 1 : (r.range ? 0 : u.done); // заголовка нет — верим последнему подтверждённому куску
+  }
+  throw new Error('Диск ответил ' + r.status);
+}
+function waitOnline(ms){
+  if(navigator.onLine) return Promise.resolve();
+  return new Promise(res => {
+    const t = setTimeout(done, ms);
+    function done(){ clearTimeout(t); window.removeEventListener('online', done); res(); }
+    window.addEventListener('online', done);
+  });
+}
+
+async function runVideoUpload(u){
+  u.state = 'run'; u.error = ''; u.cancelled = false; renderVideoLists();
+  try{
+    if(!u.fileId){
+      if(!u.url){
+        const r = await sendToServer({ type:'video_upload_start', pack: u.pack, posNum: u.posNum, kind: u.kind, filename: u.file.name, size: u.total, mime: u.file.type || 'video/quicktime', origin: location.origin });
+        if(!r.ok){
+          if(r.fatal){ onForbiddenResult(r); dropVideoUpload(u); return; }
+          throw new Error(r.error || 'не удалось начать загрузку');
+        }
+        u.url = r.data.uploadUrl; u.chunk = r.data.chunkSize || 8 * 1048576; u.done = 0;
+      } else {
+        u.done = await videoServerOffset(u); // продолжаем с того места, где остановились
+      }
+      let failures = 0;
+      while(u.done < u.total){
+        if(u.cancelled) return;
+        const start = u.done, end = Math.min(u.total, start + u.chunk);
+        try{
+          u.part = 0;
+          const r = await videoPutRange(u, start, end);
+          if(r.status === 308) u.done = end;
+          else if(r.status === 200 || r.status === 201){ u.done = u.total; u.result = r.text; }
+          else throw new Error('Диск ответил ' + r.status);
+          failures = 0; u.part = 0; renderVideoProgress(u);
+        } catch(e){
+          if(u.cancelled) return;
+          failures++;
+          if(failures > 6) throw new Error('нет связи с Диском');
+          u.state = 'wait'; renderVideoLists();
+          await waitOnline(30000);
+          await vDelay(1000 * failures);
+          if(u.cancelled) return;
+          u.state = 'run'; renderVideoLists();
+          try{ u.done = await videoServerOffset(u); }catch(e2){ /* спросим ещё раз на следующем круге */ }
+        }
+      }
+      try{ u.fileId = JSON.parse(u.result || '{}').id || ''; }catch(e){}
+      if(!u.fileId) throw new Error('Диск не вернул ID файла');
+    }
+    const d = await sendToServer({ type:'video_upload_done', pack: u.pack, posNum: u.posNum, kind: u.kind, fileId: u.fileId });
+    if(!d.ok){
+      if(d.fatal){ onForbiddenResult(d); dropVideoUpload(u); return; }
+      throw new Error('не удалось подтвердить: ' + (d.error || ''));
+    }
+    onVideoUploaded(u, d.data.url);
+  } catch(e){
+    if(u.cancelled) return;
+    u.state = 'fail'; u.error = e.message || 'ошибка';
+    renderVideoLists();
+  }
+}
+function dropVideoUpload(u){
+  const i = videoUploads.indexOf(u); if(i > -1) videoUploads.splice(i, 1);
+  renderVideoLists();
+}
+function cancelVideoUpload(u){
+  u.cancelled = true;
+  try{ if(u.xhr) u.xhr.abort(); }catch(e){}
+  dropVideoUpload(u);
+}
+function askCancelVideoUpload(u){
+  openConfirm('Остановить загрузку видео?', 'Остановить', true, () => cancelVideoUpload(u));
+}
+
+// Видео загрузилось и подтверждено сервером: добавляем ссылку туда, где оно должно лежать.
+function onVideoUploaded(u, url){
+  dropVideoUpload(u);
+  const samePack = String(u.pack) === String(currentPackNum);
+  if(u.kind === 'overall'){
+    if(samePack){ if(!packVideosArr.includes(url)) packVideosArr.push(url); }
+    else if(packs[u.pack]){ packs[u.pack].videos = [...(packs[u.pack].videos || []), url]; }
+    renderVideoLists();
+    showToast('Видео пачки сохранено');
+    return;
+  }
+  const sheetEl = document.getElementById('sheet');
+  const sheetShowsIt = samePack && sheetEl.classList.contains('open') && parseInt(document.getElementById('sheetNum').textContent) === u.posNum;
+  if(sheetShowsIt){
+    if(!sheetVideos.includes(url)) sheetVideos.push(url);
+    renderVideoLists();
+    showToast('Видео загружено. Нажми «Сохранить», чтобы прикрепить его к позиции');
+    return;
+  }
+  // карточку уже закрыли: если позиция сохранена — прикрепляем и отправляем сразу
+  const p = samePack ? positions.find(x => x.num === u.posNum) : null;
+  if(p){
+    p.videoLinks = [...(p.videoLinks || []), url];
+    sendPositionToServer(u.pack, p);
+    showToast('Видео загружено и прикреплено к позиции ' + u.posNum);
+  } else {
+    showToast('Видео загружено, но позиция ' + u.posNum + ' не сохранена. Сохрани позицию и добавь видео ещё раз');
+  }
+}
+
+function removeSheetVideo(idx){
+  openConfirm('Удалить это видео?', 'Удалить', true, () => { sheetVideos.splice(idx, 1); renderVideoLists(); });
+}
+function askRemovePackVideo(url){
+  openConfirm('Удалить это видео?', 'Удалить', true, async () => {
+    const i = packVideosArr.indexOf(url);
+    if(i > -1) packVideosArr.splice(i, 1);
+    renderVideoLists();
+    const r = await sendToServer({ type:'pack_video_remove', pack: currentPackNum, url: url });
+    if(!r.ok){
+      showToast('Нельзя удалить: ' + (r.error || 'ошибка'));
+      setTimeout(backgroundSync, 400);
+    }
+  });
+}
+
+function videoChip(u, extraClass){
+  const card = document.createElement('div');
+  card.className = 'note-clip';
+  const box = document.createElement('div');
+  box.className = 'vup' + (u.state === 'fail' ? ' fail' : '');
+  box.dataset.uid = u.id;
+  if(u.state === 'fail'){
+    box.textContent = '⚠ Видео не загрузилось: ' + u.error;
+  } else if(u.state === 'wait'){
+    box.innerHTML = '<span class="vtxt"></span><div class="vbar"><i></i></div>';
+    box.querySelector('.vtxt').textContent = 'Нет связи, жду… ' + vMB(u.done) + ' из ' + vMB(u.total);
+  } else {
+    box.innerHTML = '<span class="vtxt"></span><div class="vbar"><i></i></div>';
+  }
+  card.appendChild(box);
+  if(u.state === 'fail'){
+    const b = document.createElement('button'); b.className = 'vbtn'; b.textContent = 'Докачать';
+    b.onclick = () => runVideoUpload(u); card.appendChild(b);
+  }
+  const del = document.createElement('button');
+  del.className = 'thumb-del'; del.textContent = '×';
+  del.onclick = (ev) => { ev.stopPropagation(); askCancelVideoUpload(u); };
+  card.appendChild(del);
+  return card;
+}
+function renderVideoProgress(u){
+  const box = document.querySelector('.vup[data-uid="' + u.id + '"]');
+  if(!box) return;
+  const t = box.querySelector('.vtxt'), bar = box.querySelector('.vbar i');
+  const cur = Math.min(u.total, u.done + (u.part || 0));
+  if(t && u.state === 'run') t.textContent = 'Видео: ' + Math.floor(cur / u.total * 100) + '% · ' + vMB(cur) + ' из ' + vMB(u.total);
+  if(bar) bar.style.width = (cur / u.total * 100).toFixed(1) + '%';
+}
+function renderVideoList(listId, urls, match, onDelete){
+  const c = document.getElementById(listId);
+  if(!c) return;
+  c.innerHTML = '';
+  urls.forEach((url, idx) => {
+    const card = document.createElement('div');
+    card.className = 'note-clip';
+    const a = document.createElement('a');
+    a.className = 'note-clip-link'; a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    a.textContent = '▶ видео ' + (idx + 1);
+    card.appendChild(a);
+    const del = document.createElement('button');
+    del.className = 'thumb-del'; del.textContent = '×';
+    del.onclick = (ev) => { ev.stopPropagation(); onDelete(onDelete === removeSheetVideo ? idx : url); };
+    card.appendChild(del);
+    c.appendChild(card);
+  });
+  videoUploads.filter(match).forEach(u => { c.appendChild(videoChip(u)); renderVideoProgress(u); });
+}
+function renderVideoLists(){
+  const num = parseInt((document.getElementById('sheetNum') || {}).textContent);
+  renderVideoList('sheetVideoList', sheetVideos, u => u.kind === 'position' && String(u.pack) === String(currentPackNum) && u.posNum === num, removeSheetVideo);
+  renderVideoList('packVideoList', packVideosArr, u => u.kind === 'overall' && String(u.pack) === String(currentPackNum), askRemovePackVideo);
 }
 
 async function addPackPhoto(e){
@@ -1921,6 +2189,7 @@ function renderPackPhotos(){
     wrap.appendChild(img); wrap.appendChild(del);
     container.appendChild(wrap); // кнопка камеры зашита первой в разметке и никогда не двигается — новые фото просто дописываются после неё
   });
+  renderVideoLists();
 }
 
 function openSheetNew(){
@@ -1941,6 +2210,7 @@ function openSheetNew(){
   document.getElementById('saveBtn').textContent = 'Закрыть позицию';
   document.getElementById('secondaryActionsRow').style.display = 'none'; // у новой, ещё не сохранённой позиции — некуда переносить и нечего удалять
   sheetPhotos = [];
+  sheetVideos = [];
   sheetAudioClips = [];
   sheetComment = '';
   document.getElementById('commentText').value = '';
@@ -1970,6 +2240,7 @@ function openSheetEdit(id){
   document.getElementById('saveBtn').textContent = 'Сохранить';
   document.getElementById('secondaryActionsRow').style.display = 'flex';
   sheetPhotos = [...p.photos];
+  sheetVideos = [...(p.videoLinks || [])];
   // Комментарий и звуковые клипы, пришедшие с сервера — уже сохранённые данные, не
   // черновик. Их изначальную роль (диктовка названия/комментария или заметка) мы не
   // храним отдельно — для отображения после переоткрытия карточки все они одинаково
@@ -1980,7 +2251,7 @@ function openSheetEdit(id){
   switchFieldTab('name');
   sheetOriginalSnapshot = {
     text: p.text || '', qty: p.qty || 1, photos: JSON.stringify(p.photos || []),
-    comment: sheetComment, audioClips: JSON.stringify(sheetAudioClips)
+    comment: sheetComment, audioClips: JSON.stringify(sheetAudioClips), videos: JSON.stringify(sheetVideos)
   };
   renderSheetPhotos();
   renderSheetNotes();
@@ -2291,6 +2562,7 @@ function renderSheetPhotos(){
     wrap.innerHTML = `<img class="sheet-photo-thumb" src="${driveImgUrl(url)}" onclick="openLightbox('${url}')"><button class="thumb-del" onclick="askRemoveSheetPhoto(${idx}, event)">×</button>`;
     row.appendChild(wrap); // кнопка камеры зашита первой в разметке и никогда не двигается
   });
+  renderVideoLists();
 }
 
 // Комментарий свёрнут по умолчанию (пустой) — тап по "+ комментарий" разворачивает
@@ -2358,7 +2630,7 @@ function persistCurrentSheetData(){
   const qty = Math.max(1, parseInt(document.getElementById('qtyInput').value) || 1);
   const num = parseInt(document.getElementById('sheetNum').textContent);
   const comment = document.getElementById('commentText').value.trim();
-  if(editingId === null && !text && !sheetPhotos.length) return null;
+  if(editingId === null && !text && !sheetPhotos.length && !sheetVideos.length) return null;
 
   // Ничего реально не поменялось с момента открытия — сравниваем с тем, что было
   // загружено в карточку изначально. Раньше при переключении между позициями без
@@ -2369,7 +2641,8 @@ function persistCurrentSheetData(){
       qty === sheetOriginalSnapshot.qty &&
       comment === sheetOriginalSnapshot.comment &&
       JSON.stringify(sheetPhotos) === sheetOriginalSnapshot.photos &&
-      JSON.stringify(sheetAudioClips) === sheetOriginalSnapshot.audioClips;
+      JSON.stringify(sheetAudioClips) === sheetOriginalSnapshot.audioClips &&
+      JSON.stringify(sheetVideos) === sheetOriginalSnapshot.videos;
     if(unchanged) return null;
   }
 
@@ -2379,7 +2652,7 @@ function persistCurrentSheetData(){
   const audioUrls = sheetAudioClips.map(c => c.url); // то самое поле, которое читает openSheetEdit при повторном открытии
   let savedObj;
   if(editingId===null){
-    savedObj = { id: nextId++, num: num, text: text || null, qty: qty, photos:[...sheetPhotos], comment: comment || null, audioClips:[...sheetAudioClips], audioLinks: audioUrls };
+    savedObj = { id: nextId++, num: num, text: text || null, qty: qty, photos:[...sheetPhotos], comment: comment || null, audioClips:[...sheetAudioClips], audioLinks: audioUrls, videoLinks:[...sheetVideos] };
     positions.push(savedObj);
   } else {
     // По видимому номеру позиции, а не по служебному id — id пересоздаётся заново при
@@ -2387,7 +2660,7 @@ function persistCurrentSheetData(){
     // была открыта, старый id уже никого не находит, и сохранение молча проваливается.
     // Номер позиции ("Позиция №1") — единственное, что в любом случае остаётся неизменным.
     const p = positions.find(x=>x.num===num);
-    if(p){ p.text = text || null; p.qty = qty; p.photos = [...sheetPhotos]; p.comment = comment || null; p.audioClips = [...sheetAudioClips]; p.audioLinks = audioUrls; savedObj = p; }
+    if(p){ p.text = text || null; p.qty = qty; p.photos = [...sheetPhotos]; p.comment = comment || null; p.audioClips = [...sheetAudioClips]; p.audioLinks = audioUrls; p.videoLinks = [...sheetVideos]; savedObj = p; }
   }
   return savedObj;
 }

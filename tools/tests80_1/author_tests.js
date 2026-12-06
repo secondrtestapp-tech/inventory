@@ -94,10 +94,10 @@ console.log('B7 заголовок и чтение');
   const ss = { getSheetByName: () => old, insertSheet: () => old };
   const getOrCreateSheet = eval('(' + fnText.trim() + ')');
   getOrCreateSheet(ss, 'positions', header, [6, 7, 8]);
-  check('старый лист из 8 колонок: заголовки «создал/изменил» дописаны справа', old.rows[0].length === 10 && old.rows[0][8] === 'создал' && old.rows[0][9] === 'изменил', JSON.stringify(old.rows[0]));
+  check('старый лист из 8 колонок: заголовки «создал/изменил» дописаны справа', old.rows[0].length === 11 && old.rows[0][8] === 'создал' && old.rows[0][9] === 'изменил' && old.rows[0][10] === 'видео', JSON.stringify(old.rows[0]));
   check('колонки фото/аудио и данные не сдвинулись', old.rows[0][6] === 'фото' && old.rows[0][7] === 'аудио' && JSON.stringify(old.rows[1]) === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8]));
   const fresh = mk([header.slice()]); getOrCreateSheet({ getSheetByName: () => fresh }, 'positions', header, []);
-  check('уже полный заголовок не трогается', fresh.rows.length === 1 && fresh.rows[0].length === 10); }
+  check('уже полный заголовок не трогается', fresh.rows.length === 1 && fresh.rows[0].length === 11); }
 { const { env, alice } = setup(on);
   env.post(pos(alice, '008', 1));
   const g = env.get({ idToken: alice });
