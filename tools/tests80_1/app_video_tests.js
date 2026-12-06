@@ -1,4 +1,4 @@
-// Видео у позиции и у пачки в приложении (v84.1+): node app_video_tests.js
+// Видео у позиции и у пачки в приложении (v84.2+): node app_video_tests.js
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs');
 const html = fs.readFileSync('/home/claude/inventory/index.html');
@@ -69,7 +69,7 @@ const ROWS = [
 
   console.log('V1 видео пачки: куски на Диск, подтверждение, ссылка в списке');
   { const { page, log, up, ctx } = await mk({});
-    ok(await page.evaluate(() => APP_VERSION) === 'v84.1', 'версия v84.1');
+    ok(await page.evaluate(() => APP_VERSION) === 'v84.2', 'версия v84.2');
     ok(await vis(page, '#addPackLibBtn') && !(await page.$('#packVideoAddBtn')), 'есть «Медиатека» пачки, отдельной кнопки «видео пачки» нет');
     await page.setInputFiles('#packLibInput', file(20 * MB));
     ok(await wait(page, () => document.querySelectorAll('#packVideoList a').length === 2), 'в списке пачки две ссылки (старая + новая)');
@@ -201,6 +201,25 @@ const ROWS = [
     const st = log.posts.find(p => p.type === 'video_upload_start');
     ok(st && st.kind === 'position' && st.posNum === num, 'start с номером позиции: ' + JSON.stringify(st));
     ok(await page.evaluate(() => sheetPhotos.length) === 0, 'как фото не добавилось');
+    await ctx.close(); }
+
+  console.log('V13 лимиты отдельные: 5 фото и 1 видео за выбор; второе видео можно выбрать повторно');
+  { const { page, log, ctx } = await mk({});
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const ph = i => ({ name: 'IMG_P' + i + '.png', mimeType: 'image/png', buffer: PNG });
+    await page.evaluate(() => { window.__toasts = []; const _t = showToast; showToast = m => { window.__toasts.push(String(m)); return _t(m); }; });
+    const before = await page.evaluate(() => packPhotosArr.length);
+    await page.setInputFiles('#packLibInput', [ph(1), ph(2), ph(3), ph(4), ph(5), ph(6), file(20 * MB, 'IMG_V1.mov'), file(20 * MB, 'IMG_V2.mov')]);
+    await page.waitForTimeout(700);
+    ok(await page.evaluate(n => packPhotosArr.length === n + 5, before), 'фото: взято ровно 5 из 6');
+    const st = log.posts.filter(p => p.type === 'video_upload_start');
+    ok(st.length === 1 && st[0].filename === 'IMG_V1.mov', 'видео: стартовало только первое: ' + JSON.stringify(st.map(x => x.filename)));
+    const toast = (await page.evaluate(() => window.__toasts)).join(' | ');
+    ok(/фото: первые 5 из 6/.test(toast) && /видео: 1 из 2/.test(toast), 'сообщение про оба лимита');
+    // второе видео отдельным выбором, пока первое ещё грузится
+    await page.setInputFiles('#packLibInput', [file(10 * MB, 'IMG_V3.mov')]);
+    await page.waitForTimeout(300);
+    ok(log.posts.filter(p => p.type === 'video_upload_start').length === 2, 'второй выбор запустил вторую загрузку');
     await ctx.close(); }
 
   await browser.close(); srv.close();
